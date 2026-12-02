@@ -14,9 +14,12 @@ import type { TKey } from '@/i18n/keys'
 import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { copyText } from '@/lib/copy'
+import { nextZIndex } from '@/lib/zIndex'
+import { formatDateTime } from '@/lib/format'
+import { humanizeDateTime } from '@/lib/humanizeDateTime'
 import { selectAllOnDoubleClick } from '@/lib/selection'
 import { useOverlayZ } from '@/hooks/useOverlayZ'
-import { Icon } from '@/components/Icons'
+import { Icon, type IconName } from '@/components/Icons'
 import { EndpointUrl } from '@/components/EndpointUrl'
 import { Tag } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
@@ -49,6 +52,7 @@ const CreateProjectModal = lazy(() =>
   import('../projects/CreateProjectModal').then((m) => ({ default: m.CreateProjectModal })),
 )
 import { ProjectRow } from '@/features/projects/ProjectRow'
+import { DeployStatusIcon } from '@/features/projects/DeployStatusIcon'
 
 type NamespaceModel = components['schemas']['types.NamespaceModel']
 type ProjectModel = components['schemas']['types.ProjectModel']
@@ -480,7 +484,13 @@ export function NamespaceCard({
       </Dialog>
 
       {/* 空间信息弹窗：标题左侧图标触发，聚合管理员 / 资源用量 / 访问地址 */}
-      <NamespaceInfoDialog ns={ns} open={infoOpen} onOpenChange={setInfoOpen} z={infoZ} />
+      <NamespaceInfoDialog
+        ns={ns}
+        open={infoOpen}
+        onOpenChange={setInfoOpen}
+        z={infoZ}
+        onOpenProject={onOpenProject}
+      />
 
       {/* 管理弹窗（仅 owner）：私有/成员/转让（描述编辑已上移到卡片内联） */}
       <Dialog open={manageOpen} onOpenChange={(o) => !o && setManageOpen(false)}>
@@ -782,25 +792,287 @@ function NamespaceDescription({
 }
 
 /**
+ * 空间信息弹窗里的单个字段：标签在上、值在下，供多列栅格排布。
+ * 值统一 truncate，避免长相对时间/文案把栅格撑破。
+ */
+function InfoCell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-[12px] text-faint">{label}</span>
+      <span className="min-w-0 truncate text-[13px] text-ink">{children}</span>
+    </div>
+  )
+}
+
+/** 弹窗分组标题：图标 + 文本，统一字号/间距/颜色（管理员/基础信息/资源/概况/地址/明细共用）。 */
+function SectionTitle({ icon, children }: { icon: IconName; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-1.5 text-[13px] text-mute">
+      <Icon name={icon} className="text-[13px]" />
+      {children}
+    </div>
+  )
+}
+
+/**
+ * 相对时间：主展示 humanize（排障扫读友好），悬停 title 看精确时间。
+ * 空值/非法时间落 '-'（humanizeDateTime 对无法解析的输入返回空串）。
+ */
+function RelativeTime({ value }: { value: string }) {
+  const humanized = humanizeDateTime(value)
+  if (!humanized) return <span className="text-faint">-</span>
+  return (
+    <time dateTime={value} title={formatDateTime(value)}>
+      {humanized}
+    </time>
+  )
+}
+
+/** 空间项目概况汇总（纯函数，便于单测）：部署状态分布 / 休眠数 / 最近活跃时间。 */
+interface ProjectSummary {
+  deployed: number
+  deploying: number
+  failed: number
+  unknown: number
+  sleeping: number
+  lastActiveAt: string
+}
+
+/**
+ * 从项目快照计算概况。时间不可解析的项目不参与「最近活跃」判定（视为最旧）。
+ */
+function summarizeProjects(projects: ProjectModel[]): ProjectSummary {
+  const summary: ProjectSummary = {
+    deployed: 0,
+    deploying: 0,
+    failed: 0,
+    unknown: 0,
+    sleeping: 0,
+    lastActiveAt: '',
+  }
+  let lastActiveMs = 0
+  for (const p of projects) {
+    switch (p.deployStatus) {
+      case 'StatusDeployed':
+        summary.deployed++
+        break
+      case 'StatusDeploying':
+        summary.deploying++
+        break
+      case 'StatusFailed':
+        summary.failed++
+        break
+      default:
+        summary.unknown++
+    }
+    if (p.hibernateEnabled && p.hibernateState === 'sleeping') summary.sleeping++
+    const updatedMs = p.updatedAt ? new Date(p.updatedAt).getTime() : 0
+    if (updatedMs > lastActiveMs) {
+      lastActiveMs = updatedMs
+      summary.lastActiveAt = p.updatedAt
+    }
+  }
+  return summary
+}
+
+/** 按更新时间倒序（无法解析的时间视为最旧），返回新数组不改入参。 */
+function sortProjectsByUpdatedAtDesc(projects: ProjectModel[]): ProjectModel[] {
+  const ts = (v: string) => {
+    const t = new Date(v).getTime()
+    return Number.isNaN(t) ? 0 : t
+  }
+  return [...projects].sort((a, b) => ts(b.updatedAt) - ts(a.updatedAt))
+}
+
+/**
+ * 单行截断文本：悬停即展示全文，交互与「空间访问地址」的 EndpointUrl 一致——
+ * 受控 Tooltip（open = hover）+ nextZIndex() 抬到弹窗之上，否则默认 z-50 会被弹窗遮住。
+ * `display` 是单元格可见文本（提交只显示短 SHA），`full` 是悬浮全文（完整 SHA）；
+ * 三者（分支/提交/提交标题）不做「是否省略」判断，一律可悬停看全量。
+ * TooltipProvider 由外层 ProjectDetailTable 统一提供（一行一 provider 会重复挂载）。
+ */
+function TruncatedText({
+  display,
+  full = display,
+  mono = false,
+}: {
+  display: string
+  full?: string
+  mono?: boolean
+}) {
+  const [hover, setHover] = useState(false)
+  const [tipZ, setTipZ] = useState(50)
+
+  if (!display) return <span className="text-faint">-</span>
+
+  return (
+    <Tooltip open={hover} onOpenChange={() => {}}>
+      <TooltipTrigger asChild>
+        <span
+          className={`block min-w-0 truncate text-mute${mono ? ' font-mono' : ''}`}
+          onMouseEnter={() => {
+            setTipZ(nextZIndex())
+            setHover(true)
+          }}
+          onMouseLeave={() => setHover(false)}
+        >
+          {display}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent
+        side="top"
+        style={{ zIndex: tipZ }}
+        className={`max-w-[min(480px,80vw)] text-wrap text-[12px] leading-relaxed${mono ? ' font-mono' : ''}`}
+      >
+        {full}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * 项目明细表格列模板：ID / 名称 / 版本 / 分支 / 提交 / 提交标题 / 创建时间 / 更新时间 / 更新人 / 操作。
+ * 表头与数据行共用同一份定义，避免两处栅格漂移导致列错位。
+ */
+const PROJECT_DETAIL_GRID_COLS =
+  'grid-cols-[3.5rem_minmax(0,1fr)_3.5rem_minmax(0,7rem)_4.5rem_minmax(0,1.6fr)_6.5rem_6.5rem_minmax(0,8rem)_4rem]'
+
+/**
+ * 项目明细单行：10 列栅格对齐表头，名称双击整选、休眠态挂 zzz、行尾「查看」按钮。
+ * 版本/Git/更新人直接取自命名空间接口的嵌套项目（后端已补齐列），不额外请求详情。
+ */
+function ProjectDetailRow({
+  project: p,
+  onOpen,
+}: {
+  project: ProjectModel
+  onOpen: (p: ProjectModel) => void
+}) {
+  const { t } = useTranslation()
+  const commit = p.gitCommit ?? ''
+  return (
+    <div
+      className={`grid ${PROJECT_DETAIL_GRID_COLS} items-center gap-2 rounded px-2 py-1 text-[12px]`}
+    >
+      <span className="font-mono text-mute">{p.id}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <DeployStatusIcon status={p.deployStatus} />
+        <span
+          className="truncate text-ink"
+          title={p.name}
+          onDoubleClick={selectAllOnDoubleClick}
+        >
+          {p.name}
+        </span>
+        {/* 休眠中：名称右侧挂 zzz（与卡片项目行同款信号），hover 看说明 */}
+        {p.hibernateEnabled && p.hibernateState === 'sleeping' && (
+          <span className="flex shrink-0 items-center" title={t('workbench.sleepingProjects')}>
+            <Icon
+              name="zzz"
+              className="size-3.5 text-hibernate"
+              role="img"
+              aria-hidden={false}
+              aria-label={t('workbench.sleepingProjects')}
+            />
+          </span>
+        )}
+      </span>
+      <span className="font-mono text-mute">{p.version ? `v${p.version}` : '-'}</span>
+      <TruncatedText display={p.gitBranch ?? ''} mono />
+      <TruncatedText display={commit.slice(0, 7)} full={commit} mono />
+      <TruncatedText display={p.gitCommitTitle ?? ''} />
+      <span className="truncate text-mute">
+        <RelativeTime value={p.createdAt} />
+      </span>
+      <span className="truncate text-mute">
+        <RelativeTime value={p.updatedAt} />
+      </span>
+      <span className="truncate font-mono text-mute" title={p.updatedBy || undefined}>
+        {p.updatedBy || '-'}
+      </span>
+      <span className="flex justify-end">
+        <Button type="button" variant="outline" size="xs" onClick={() => onOpen(p)}>
+          {t('common.view')}
+        </Button>
+      </span>
+    </div>
+  )
+}
+
+/**
+ * 项目明细表：表头 + 按更新时间倒序的行 + 滚动容器。
+ * 横向滚动放在外框：表头与数据行同属这个滚动容器，窄屏时一起横移不脱列。
+ * TooltipProvider 在此统一提供（分支/提交/提交标题的悬浮全文共用），避免每单元格各挂一个。
+ */
+function ProjectDetailTable({
+  projects,
+  onOpen,
+}: {
+  projects: ProjectModel[]
+  onOpen: (p: ProjectModel) => void
+}) {
+  const { t } = useTranslation()
+  const sortedProjects = sortProjectsByUpdatedAtDesc(projects)
+  return (
+    <TooltipProvider delayDuration={100}>
+      <div className="min-w-0 overflow-x-auto rounded-md border border-line p-1">
+        {projects.length === 0 ? (
+          <div className="px-2 py-1.5 text-[13px] text-faint">{t('common.empty')}</div>
+        ) : (
+          <>
+            <div
+              className={`grid ${PROJECT_DETAIL_GRID_COLS} items-center gap-2 px-2 pb-1 pt-1 text-[11px] text-faint`}
+            >
+              <span>{t('project.projectId')}</span>
+              <span>{t('common.name')}</span>
+              <span>{t('project.version')}</span>
+              <span>{t('project.branch')}</span>
+              <span>{t('project.commit')}</span>
+              <span>{t('workbench.projectCommitTitle')}</span>
+              <span>{t('workbench.createdAt')}</span>
+              <span>{t('workbench.projectUpdatedAt')}</span>
+              <span>{t('workbench.projectUpdatedBy')}</span>
+              <span />
+            </div>
+            <div className="flex max-h-[22rem] flex-col overflow-y-auto">
+              {sortedProjects.map((p) => (
+                <ProjectDetailRow key={p.id} project={p} onOpen={onOpen} />
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </TooltipProvider>
+  )
+}
+
+/**
  * 空间信息弹窗：卡片左上图标触发，聚合原先顶部三个图标 popover 的内容——
  * 管理员邮箱（creator_email）/ 空间资源总使用量（懒拉 metricsNamespaceCpuMemory）/ 空间访问地址（懒拉 endpointsNamespace）。
  * 两块远端数据都在弹窗打开时拉取、各带「已加载则短路」的缓存，语义与原 popover 一致（不问不拉、拉过不重拉）。
+ * 基础信息、项目概况与项目明细全部直接取自 ns 快照（列表/详情接口的嵌套项目已带
+ * deployStatus/休眠态/version/git/updated_by），项目明细不再发任何额外请求。
  */
-
 function NamespaceInfoDialog({
   ns,
   open,
   onOpenChange,
   z,
+  onOpenProject,
 }: {
   ns: NamespaceModel
   open: boolean
   onOpenChange: (open: boolean) => void
   /** 顶层弹窗 z（打开时取 nextZIndex()）：压过同级可拖拽的项目详情弹窗 */
   z: number
+  /** 明细行尾「查看」按钮：先收起信息弹窗，再打开项目详情，避免两个弹层叠加 */
+  onOpenProject: (p: ProjectModel) => void
 }) {
   const { t } = useTranslation()
   const copyOnDoubleClick = makeDoubleClickCopy(t)
+  // 基础信息/项目概况/明细全部取自 ns 快照；空间下项目数有限，渲染时现算即可。
+  const members = displayMembers(ns)
+  const summary = summarizeProjects(ns.projects)
   const [usage, setUsage] = useState<{ cpu: string; memory: string } | null>(null)
   const [eps, setEps] = useState<ServiceEndpointModel[]>([])
   const [epsLoaded, setEpsLoaded] = useState(false)
@@ -828,7 +1100,8 @@ function NamespaceInfoDialog({
       .catch(() => setEpsLoaded(true))
   }
 
-  // 打开即并发拉两块（依赖只挂 open：ns 变更会重建卡片，闭包里的 ns.id 恒为当次卡片的空间）
+  // 打开即并发拉两块（依赖只挂 open：ns 变更会重建卡片，闭包里的 ns.id 恒为当次卡片的空间）。
+  // 项目明细的版本/Git/更新人直接取自命名空间接口的嵌套项目，无额外请求。
   useEffect(() => {
     if (!open) return
     fetchUsage()
@@ -842,12 +1115,22 @@ function NamespaceInfoDialog({
     else toast.error(t('common.copyFailed'))
   }
 
+  /** 明细行尾「查看」按钮：先收起信息弹窗，再打开项目详情，避免两个弹层叠在一起 */
+  const openProject = (p: ProjectModel) => {
+    onOpenChange(false)
+    onOpenProject(p)
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* 比同文件的成员/管理弹窗(512) 宽两档到 4xl(896)：主体是访问地址，地址整条展开吃横向空间。
-          加高走「容器留白」——p-8 替代基类 p-6、gap-6 替代 gap-4，只放大卡片内边距与标题间隔，
-          不碰列表行距（行距刚收过，再放大会反弹成上一版的松散感） */}
-      <DialogContent className="sm:max-w-4xl gap-6 p-8" style={{ zIndex: z }} raiseOverlay>
+      {/* max-h + overflow：新增基础信息/项目概况/项目明细后内容变高，矮屏（~700px）会超出视口，
+          整块内容区滚动，避免顶部被裁掉；宽度放到 90rem（且保留视口左右各 1rem 安全边距），
+          给 10 列明细（含提交标题 / 更新人 / 操作）留足横向空间 */}
+      <DialogContent
+        className="max-h-[calc(100vh-2rem)] gap-6 overflow-y-auto p-8 sm:w-[calc(100%-2rem)] sm:max-w-[90rem]"
+        style={{ zIndex: z }}
+        raiseOverlay
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[15px]">
             <Icon name="namespace" className="text-[17px]" />
@@ -867,97 +1150,170 @@ function NamespaceInfoDialog({
           </DialogTitle>
         </DialogHeader>
 
-        <div className="min-w-0 space-y-3 py-1">
-          {/* 管理员：双击邮箱整选 + 复制（与卡片标题、成员弹窗行同一交互） */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[13px] text-mute">
-              <Icon name="crown" className="text-[13px]" />
-              {t('workbench.adminLabel')}
-            </div>
-            <div className="rounded-md border border-line px-3 py-2.5">
-              <span
-                className="block truncate font-mono text-[13px] text-ink"
-                title={t('workbench.copyMemberEmailTip')}
-                onDoubleClick={copyOnDoubleClick(
-                  ns.creatorEmail,
-                  'workbench.copyMemberEmail',
-                )}
-              >
-                {ns.creatorEmail || t('common.unknown')}
-              </span>
-            </div>
-          </div>
+        <div className="min-w-0 space-y-4 py-1">
+          {/* 上方左右等宽两栏、内容均分：左列空间自身信息（管理员/基础信息/资源用量），
+              右列项目概况 + 访问地址。项目明细是 10 列宽表，单独占满一整行。 */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-3">
+              {/* 管理员：双击邮箱整选 + 复制（与卡片标题、成员弹窗行同一交互） */}
+              <div className="space-y-1.5">
+                <SectionTitle icon="crown">{t('workbench.adminLabel')}</SectionTitle>
+                <div className="rounded-md border border-line px-3 py-2.5">
+                  <span
+                    className="block truncate font-mono text-[13px] text-ink"
+                    title={t('workbench.copyMemberEmailTip')}
+                    onDoubleClick={copyOnDoubleClick(
+                      ns.creatorEmail,
+                      'workbench.copyMemberEmail',
+                    )}
+                  >
+                    {ns.creatorEmail || t('common.unknown')}
+                  </span>
+                </div>
+              </div>
 
-          {/* 空间资源总使用量 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[13px] text-mute">
-              <Icon name="gauge" className="text-[13px]" />
-              {t('workbench.spaceCpuMemory')}
-            </div>
-            <div className="rounded-md border border-line px-3 py-2.5 font-mono text-[13px]">
-              {usage ? (
-                <div className="flex flex-col gap-0.5 text-ink">
-                  <span>cpu: {usage.cpu || '-'}</span>
-                  <span>memory: {usage.memory || '-'}</span>
+              {/* 基础信息：访问权限 / 成员数 / 创建时间 / 配置更新时间 */}
+              <div className="space-y-1.5">
+                <SectionTitle icon="info">{t('workbench.basicInfo')}</SectionTitle>
+                <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md border border-line px-3 py-2.5">
+                  <InfoCell label={t('workbench.accessLevel')}>
+                    {ns.private ? t('workbench.private') : t('workbench.public')}
+                  </InfoCell>
+                  <InfoCell label={t('workbench.membersLabel')}>{members.length}</InfoCell>
+                  <InfoCell label={t('workbench.createdAt')}>
+                    <RelativeTime value={ns.createdAt} />
+                  </InfoCell>
+                  <InfoCell label={t('workbench.configUpdatedAt')}>
+                    <RelativeTime value={ns.updatedAt} />
+                  </InfoCell>
                 </div>
-              ) : (
-                <div className="flex items-center gap-1.5 text-faint">
-                  <Icon name="loader" className="size-3 animate-spin" />
-                  {t('common.loading')}
-                </div>
-              )}
-            </div>
-          </div>
+              </div>
 
-          {/* 空间访问地址：http 链接可直接打开，右侧复制按钮 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[13px] text-mute">
-              <Icon name="link" className="text-[13px]" />
-              {t('workbench.endpoints')}
-            </div>
-            {/* 外框只留 4px：行自带 px-2 py-1.5（悬停底色要贴边），外框再给 8px 会双层内缩。
-	               min-w-0 overflow-hidden：外层 grid 已加 min-w-0，这里显式兜底确保 flex 子行
-	               的 min-w-0 flex-1 truncate 拿到有效剩余空间 */}
-            <div className="min-w-0 overflow-hidden rounded-md border border-line p-1">
-              {!epsLoaded ? (
-                <div className="flex items-center gap-1.5 px-2 py-1.5 text-[13px] text-faint">
-                  <Icon name="loader" className="size-3 animate-spin" />
-                  {t('common.loading')}
-                </div>
-              ) : eps.length === 0 ? (
-                <div className="px-2 py-1.5 text-[13px] text-faint">{t('common.empty')}</div>
-              ) : (
-                <div className="flex max-h-48 flex-col overflow-auto">
-                  {eps.map((ep, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] hover:bg-raised"
-                    >
-                      <span className="shrink-0 font-medium text-ink">{ep.name}</span>
-                      {ep.url.startsWith('http') ? (
-                        <EndpointUrl url={ep.url} isLink className="font-mono" />
-                      ) : (
-                        <EndpointUrl url={ep.url} className="font-mono" />
-                      )}
-                      {(ep.svcName || ep.ingressName) && (
-                        <Tag tone="info" dot={false} className="shrink-0">{ep.svcName || ep.ingressName}</Tag>
-                      )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => copyUrl(ep.url)}
-                        aria-label={t('common.copy')}
-                        title={t('common.copy')}
-                        className="shrink-0 text-faint hover:text-primary"
-                      >
-                        <Icon name="copy" className="text-[13px]" />
-                      </Button>
+              {/* 空间资源总使用量 */}
+              <div className="space-y-1.5">
+                <SectionTitle icon="gauge">{t('workbench.spaceCpuMemory')}</SectionTitle>
+                <div className="rounded-md border border-line px-3 py-2.5 font-mono text-[13px]">
+                  {usage ? (
+                    <div className="flex flex-col gap-0.5 text-ink">
+                      <span>cpu: {usage.cpu || '-'}</span>
+                      <span>memory: {usage.memory || '-'}</span>
                     </div>
-                  ))}
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-faint">
+                      <Icon name="loader" className="size-3 animate-spin" />
+                      {t('common.loading')}
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
+
+            <div className="flex min-w-0 flex-col gap-3">
+              {/* 项目概况：总数 / 休眠中 / 最近活跃 + 部署状态分布 */}
+              <div className="space-y-1.5">
+                <SectionTitle icon="project">{t('workbench.projectOverview')}</SectionTitle>
+                <div className="space-y-2.5 rounded-md border border-line px-3 py-2.5">
+                  <div className="grid grid-cols-3 gap-x-6 gap-y-2.5">
+                    <InfoCell label={t('workbench.projectCount')}>
+                      {ns.projects.length}
+                    </InfoCell>
+                    <InfoCell label={t('workbench.sleepingProjects')}>{summary.sleeping}</InfoCell>
+                    <InfoCell label={t('workbench.lastActive')}>
+                      {summary.lastActiveAt ? (
+                        <RelativeTime value={summary.lastActiveAt} />
+                      ) : (
+                        <span className="text-faint">{t('workbench.neverActive')}</span>
+                      )}
+                    </InfoCell>
+                  </div>
+                  {/* 只展示命中数 > 0 的状态：0 值标签只会制造噪声；项目数 > 0 时至少命中一档 */}
+                  {ns.projects.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2.5">
+                      <span className="mr-1 text-[12px] text-faint">
+                        {t('workbench.deployStatus')}
+                      </span>
+                      {summary.deployed > 0 && (
+                        <Tag tone="ok" dot={false}>
+                          {t('project.statusDeployed')} {summary.deployed}
+                        </Tag>
+                      )}
+                      {summary.deploying > 0 && (
+                        <Tag tone="info" dot={false}>
+                          {t('project.statusDeploying')} {summary.deploying}
+                        </Tag>
+                      )}
+                      {summary.failed > 0 && (
+                        <Tag tone="err" dot={false}>
+                          {t('project.statusFailed')} {summary.failed}
+                        </Tag>
+                      )}
+                      {summary.unknown > 0 && (
+                        <Tag tone="warn" dot={false}>
+                          {t('project.statusUnknown')} {summary.unknown}
+                        </Tag>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 空间访问地址：http 链接可直接打开，右侧复制按钮 */}
+              <div className="space-y-1.5">
+                <SectionTitle icon="link">{t('workbench.endpoints')}</SectionTitle>
+                {/* 外框只留 4px：行自带 px-2 py-1.5（悬停底色要贴边），外框再给 8px 会双层内缩。
+                    min-w-0 overflow-hidden：这里显式兜底确保 flex 子行的 min-w-0 flex-1
+                    truncate 拿到有效剩余空间 */}
+                <div className="min-w-0 overflow-hidden rounded-md border border-line p-1">
+                  {!epsLoaded ? (
+                    <div className="flex items-center gap-1.5 px-2 py-1.5 text-[13px] text-faint">
+                      <Icon name="loader" className="size-3 animate-spin" />
+                      {t('common.loading')}
+                    </div>
+                  ) : eps.length === 0 ? (
+                    <div className="px-2 py-1.5 text-[13px] text-faint">{t('common.empty')}</div>
+                  ) : (
+                    <div className="flex max-h-48 flex-col overflow-auto">
+                      {eps.map((ep, i) => (
+                        <div
+                          key={i}
+                          className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] hover:bg-raised"
+                        >
+                          <span className="shrink-0 font-medium text-ink">{ep.name}</span>
+                          {ep.url.startsWith('http') ? (
+                            <EndpointUrl url={ep.url} isLink className="font-mono" />
+                          ) : (
+                            <EndpointUrl url={ep.url} className="font-mono" />
+                          )}
+                          {(ep.svcName || ep.ingressName) && (
+                            <Tag tone="info" dot={false} className="shrink-0">
+                              {ep.svcName || ep.ingressName}
+                            </Tag>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() => copyUrl(ep.url)}
+                            aria-label={t('common.copy')}
+                            title={t('common.copy')}
+                            className="shrink-0 text-faint hover:text-primary"
+                          >
+                            <Icon name="copy" className="text-[13px]" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 项目明细：单独占满整行（不挤在右栏里，「更新人」「提交标题」等列有完整横向空间）。
+              按更新时间倒序、超高滚动；行尾「查看」按钮打开项目详情（行本身不响应点击） */}
+          <div className="space-y-1.5">
+            <SectionTitle icon="project">{t('workbench.projectDetails')}</SectionTitle>
+            <ProjectDetailTable projects={ns.projects} onOpen={openProject} />
           </div>
         </div>
       </DialogContent>

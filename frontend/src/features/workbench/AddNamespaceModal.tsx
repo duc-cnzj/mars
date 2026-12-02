@@ -5,6 +5,7 @@ import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { Button } from '@/components/ui/shadcn/button'
 import { Input } from '@/components/ui/shadcn/input'
+import { Textarea } from '@/components/ui/shadcn/textarea'
 import {
   Dialog,
   DialogContent,
@@ -89,7 +90,12 @@ export function AddNamespaceModal({
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-mute">{t('common.description')}</span>
-            <Input value={desc} onChange={(e) => setDesc(e.target.value)} />
+            <Textarea
+              value={desc}
+              onChange={(e) => setDesc(e.target.value)}
+              rows={3}
+              placeholder={t('workbench.descPlaceholder')}
+            />
           </label>
         </div>
         <DialogFooter>
