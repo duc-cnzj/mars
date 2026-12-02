@@ -285,9 +285,31 @@ func adminNamespaceColumns() []string {
 	}
 }
 
+// adminProjectColumns 返回空间列表与详情共用的项目列裁剪清单（List 与 Show 的唯一事实
+// 来源，项目模型加字段只改这里）：列表卡片读 deploy_status 渲染部署状态；空间信息弹窗的
+// 「项目明细」直接展示 updated_by/version/git_*，漏选会静默成零值（更新人空串、版本 0、
+// Git 信息空），前端只能再逐项目补请求。git_commit_title 取提交首行（GitLab commit.Title），
+// 非完整 commit message。
+// 已删除空间页（withAdminDeletedEdges）只展示恢复计数，故刻意不复用本清单。
+func adminProjectColumns() []string {
+	return []string{
+		project.FieldID,
+		project.FieldName,
+		project.FieldDeployStatus,
+		project.FieldNamespaceID,
+		project.FieldCreatedAt,
+		project.FieldUpdatedAt,
+		project.FieldUpdatedBy,
+		project.FieldVersion,
+		project.FieldGitBranch,
+		project.FieldGitCommit,
+		project.FieldGitCommitTitle,
+	}
+}
+
 // withAdminEdges 给管理查询装配全量边（收藏/成员/项目），供列表展示下钻：成员列表
-// （含邮箱）、项目（含 UpdatedAt 供活跃度聚合）、关注标记。email 为当前用户，关注列表
-// 收敛为该用户行（admin 场景为空串，不匹配任何关注行，语义等价无边）。
+// （含邮箱）、项目（列见 adminProjectColumns，含 UpdatedAt 供活跃度聚合）、关注标记。
+// email 为当前用户，关注列表收敛为该用户行（admin 场景为空串，不匹配任何关注行，语义等价无边）。
 func withAdminEdges(query *ent.NamespaceQuery, email string) *ent.NamespaceQuery {
 	return query.
 		Select(adminNamespaceColumns()...).
@@ -297,18 +319,9 @@ func withAdminEdges(query *ent.NamespaceQuery, email string) *ent.NamespaceQuery
 		WithMembers(func(query *ent.MemberQuery) {
 			query.Select(member.FieldID, member.FieldEmail)
 		}).
-		WithProjects(
-			func(query *ent.ProjectQuery) {
-				query.Select(
-					project.FieldID,
-					project.FieldName,
-					project.FieldDeployStatus,
-					project.FieldNamespaceID,
-					project.FieldCreatedAt,
-					project.FieldUpdatedAt,
-				)
-			},
-		)
+		WithProjects(func(query *ent.ProjectQuery) {
+			query.Select(adminProjectColumns()...)
+		})
 }
 
 // withAdminDeletedEdges 给「已删除空间」查询装配边与列裁剪，供 ListAdminDeletedPage 使用。
@@ -420,17 +433,10 @@ func (repo *namespaceRepo) Show(ctx context.Context, id int) (out *biz.Namespace
 	defer func() { endSpan(span, err) }()
 	first, err := repo.data.DB().Namespace.Query().
 		WithProjects(func(query *ent.ProjectQuery) {
-			// 项目列与 List 路径保持一致：列表卡片要读 deploy_status 渲染部署状态，
-			// 漏选会把 deployStatus 落成零值（StatusUnknown）——部署成功后
-			// 前端 refreshNamespace 用 show 原地替换卡片，项目状态就"变没"了。
-			query.Select(
-				project.FieldID,
-				project.FieldName,
-				project.FieldDeployStatus,
-				project.FieldNamespaceID,
-				project.FieldCreatedAt,
-				project.FieldUpdatedAt,
-			)
+			// 项目列与 List 路径共用 adminProjectColumns，避免两处清单漂移：
+			// 漏选 deploy_status 会让前端 refreshNamespace 原地替换后状态"变没"，
+			// 漏选明细列则空间信息弹窗直接空白。
+			query.Select(adminProjectColumns()...)
 		}).
 		WithMembers().
 		Where(namespace.ID(id)).

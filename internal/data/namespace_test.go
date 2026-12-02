@@ -193,11 +193,11 @@ func Test_namespaceRepo_Show(t *testing.T) {
 	assert.Len(t, show.Projects, 1)
 }
 
-// Test_namespaceRepo_Show_ProjectDeployFields 回归 Show 的项目列需与 List 路径一致：
-// 必须携带 deploy_status/created_at/updated_at，否则项目 DeployStatus 会落成零值
-// （StatusUnknown），部署成功后前端 refreshNamespace 用 show 原地替换卡片，
-// 项目部署状态就"变没"了。
-func Test_namespaceRepo_Show_ProjectDeployFields(t *testing.T) {
+// Test_namespaceRepo_Show_ProjectDetailFields 回归 Show 的项目列需与 List 路径一致：
+// 必须携带 deploy_status/created_at/updated_at/updated_by/version/git_*，否则项目 DeployStatus
+// 会落成零值（StatusUnknown）、明细列变空；部署成功后前端 refreshNamespace 用 show 原地替换
+// 卡片，项目状态与空间信息弹窗内容都会"变没"。
+func Test_namespaceRepo_Show_ProjectDetailFields(t *testing.T) {
 	m := gomock.NewController(t)
 	defer m.Finish()
 	entdb, _ := NewSqliteDB()
@@ -217,16 +217,19 @@ func Test_namespaceRepo_Show_ProjectDeployFields(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// 项目写入非默认部署状态（StatusDeployed），Show 需原样带回该状态而非零值。
+	// 项目写入非默认部署状态（StatusDeployed）与版本/Git 信息，Show 需原样带回而非零值。
 	entdb.Project.Create().
-		SetGitBranch("").
-		SetGitCommit("").
+		SetGitBranch("release").
+		SetGitCommit("abcdef123456").
+		SetGitCommitTitle("fix namespace panel").
+		SetVersion(7).
 		SetConfig("").
 		SetGitProjectID(1).
 		SetCreator("").
 		SetName("testProject").
 		SetNamespaceID(create.ID).
 		SetDeployStatus(types.Deploy_StatusDeployed).
+		SetUpdatedBy("deployer@example.com").
 		SaveX(context.TODO())
 
 	show, err := repo.Show(context.TODO(), create.ID)
@@ -237,6 +240,55 @@ func Test_namespaceRepo_Show_ProjectDeployFields(t *testing.T) {
 	assert.Equal(t, types.Deploy_StatusDeployed, got.DeployStatus)
 	assert.False(t, got.CreatedAt.IsZero(), "Show 的项目应返回非零 CreatedAt")
 	assert.False(t, got.UpdatedAt.IsZero(), "Show 的项目应返回非零 UpdatedAt")
+	assert.Equal(t, "deployer@example.com", got.UpdatedBy, "Show 的项目应返回 UpdatedBy")
+	assert.Equal(t, 7, got.Version, "Show 的项目应返回 Version")
+	assert.Equal(t, "release", got.GitBranch, "Show 的项目应返回 GitBranch")
+	assert.Equal(t, "abcdef123456", got.GitCommit, "Show 的项目应返回 GitCommit")
+	assert.Equal(t, "fix namespace panel", got.GitCommitTitle, "Show 的项目应返回 GitCommitTitle")
+}
+
+// TestNamespaceRepo_List_ProjectDetailFields 回归 List 路径的嵌套项目列：
+// 工作台空间信息弹窗的「项目明细」要直接展示更新人/版本/Git，List 漏选这些列会静默成零值，
+// 前端只能再逐项目补请求（旧版甚至翻全量项目列表）。
+func TestNamespaceRepo_List_ProjectDetailFields(t *testing.T) {
+	m := gomock.NewController(t)
+	defer m.Finish()
+	ctx := context.TODO()
+	entdb, _ := NewSqliteDB()
+	defer entdb.Close()
+	repo := NewNamespaceRepo(NewDataImpl(&NewDataParams{
+		Cfg: &config.Config{},
+		DB:  entdb,
+	}))
+
+	ns := entdb.Namespace.Create().SetCreatorEmail("a").SetName("list-ub").SaveX(ctx)
+	entdb.Project.Create().
+		SetGitBranch("release").
+		SetGitCommit("abcdef123456").
+		SetGitCommitTitle("fix namespace panel").
+		SetVersion(7).
+		SetConfig("").
+		SetGitProjectID(1).
+		SetCreator("").
+		SetName("p1").
+		SetNamespaceID(ns.ID).
+		SetUpdatedBy("deployer@example.com").
+		SaveX(ctx)
+
+	res, _, err := repo.List(ctx, &biz.ListNamespaceInput{
+		Page:     1,
+		PageSize: 10,
+		IsAdmin:  true,
+	})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	require.Len(t, res[0].Projects, 1)
+	got := res[0].Projects[0]
+	assert.Equal(t, "deployer@example.com", got.UpdatedBy)
+	assert.Equal(t, 7, got.Version)
+	assert.Equal(t, "release", got.GitBranch)
+	assert.Equal(t, "abcdef123456", got.GitCommit)
+	assert.Equal(t, "fix namespace panel", got.GitCommitTitle)
 }
 
 func Test_namespaceRepo_Update(t *testing.T) {
