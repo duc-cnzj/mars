@@ -64,6 +64,7 @@ export function SearchableSelect({
   maxTagCount,
   tagClassName,
   contentClassName,
+  noTruncate = false,
 }: {
   value: string | string[]
   options: SearchableSelectOption[]
@@ -101,6 +102,8 @@ export function SearchableSelect({
   /** 弹层内容类名：宿主可覆盖默认宽度（默认跟随 trigger 宽度）；
    *  紧凑触发器 + 长选项（如 `空间/项目`）时传更宽的定值，避免下拉行被截断 */
   contentClassName?: string
+  /** 关闭 chips / 下拉选项的省略号截断：长文本改为换行完整展示（绑定空间/项目等场景） */
+  noTruncate?: boolean
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -338,7 +341,7 @@ export function SearchableSelect({
                       tagClassName,
                     )}
                   >
-                    <span className="truncate" title={labelOf(v)}>
+                    <span className={noTruncate ? 'break-words' : 'truncate'} title={labelOf(v)}>
                       {labelOf(v)}
                     </span>
                     {/* 阻止 pointerdown/click 冒泡，避免点 X 反而打开弹层 */}
@@ -404,7 +407,13 @@ export function SearchableSelect({
                             key={v}
                             className="flex items-center gap-2 rounded px-1.5 py-1 text-[12px] text-foreground hover:bg-accent"
                           >
-                            <span className="min-w-0 flex-1 truncate" title={labelOf(v)}>
+                            <span
+                              className={cn(
+                                'min-w-0 flex-1',
+                                noTruncate ? 'break-words' : 'truncate',
+                              )}
+                              title={labelOf(v)}
+                            >
                               {labelOf(v)}
                             </span>
                             <button
@@ -557,7 +566,9 @@ export function SearchableSelect({
                     accent chip 撞成「双标签」），description 仍是 accent chip，超长行内截断。
                     外按钮仍 items-center 整体垂直居中 */}
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                  <span className="min-w-0 truncate">{o.label}</span>
+                  <span className={cn('min-w-0', noTruncate ? 'break-words' : 'truncate')}>
+                    {o.label}
+                  </span>
                   {o.badge && (
                     <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-warn">
                       <Icon name="shield" className="size-3" />

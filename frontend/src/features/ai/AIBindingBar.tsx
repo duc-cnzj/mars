@@ -1,16 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { components } from '@/api/schema'
-import { api } from '@/api/client'
-import { API } from '@/api/endpoints'
-import { AISparklesIcon } from '@/components/Icons'
-import { SearchableSelect, type SearchableSelectOption } from '@/components/SearchableSelect'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { aiBindingKey, type AIBinding } from './AIContext'
-
-type NamespaceModel = components['schemas']['types.NamespaceModel']
-
-/** 一次拉全量用于选择：绑定选择器只在弹层打开时调用，不做分页交互。 */
-const BINDING_LIST_PAGE_SIZE = 500
+import { useAIBindingOptions } from './useAIBindingOptions'
 
 /** 把选择器的字符串数组还原成绑定对象（保留用户选择顺序）：
  *  单段 `空间` = 绑定整个空间，两段 `空间/项目` = 只绑定该项目（与后端 bindings 结构一致）。 */
@@ -29,18 +21,24 @@ function sameSelection(a: string[], b: string[]): boolean {
   return a.every((key) => set.has(key))
 }
 
+/** 输入区内联展示的 chip 上限：超过 5 个才折叠为 +N，hover 可查看全部绑定。 */
+const MAX_VISIBLE_BINDINGS = 5
+
 /**
- * AI 绑定条：显示当前默认针对的「空间」或「空间/项目」（可多选），并可增删或清空绑定。
+ * AI 绑定条：输入区内展示当前默认针对的「空间」或「空间/项目」（可多选），并提供选择入口。
+ *
+ * 这是绑定的唯一展示与选择入口：输入 `@` 或点「@ 绑定」只是往这里添加项的快捷方式，
+ * 不再有独立的顶部绑定条，也不往正文写 `@文本`。绑定随每次对话请求下发，只影响
+ * system prompt 里的默认关注范围，不会代发任何问题。具体 Pod 不参与绑定：滚动更新后
+ * Pod 名会变，按空间/项目绑定、由 AI 用 MCP 工具现查更稳。
  *
  * 复用全局 `SearchableSelect`（multiple）：搜索、chips、弹层 z-index 与滚动锁都由
- * 组件内部处理，本组件只负责提供选项与提交时机。绑定随每次对话请求下发，
- * 只影响 system prompt 里的默认关注范围，不会代发任何问题。具体 Pod 不参与绑定：
- * 滚动更新后 Pod 名会变，按空间/项目绑定、由 AI 用 MCP 工具现查更稳。
+ * 组件内部处理，本组件只负责提供选项与提交时机。
  *
  * 提交时机：弹层打开期间只改草稿（勾选多个项目不会每点一次就触发一次对话状态变更），
  * 关闭弹层时一次性提交；关闭态直接点 chip 上的 X 则立即提交。
  * 换绑会重置对话，因此生成中/等待确认时整条置灰禁用（disabled），避免打断进行中的轮次。
- * 绑定项超过 chip 上限时折叠为 +N，hover 可查看全部绑定；关闭态提供「清除绑定」一键清空。
+ * 绑定项超过 chip 上限时折叠为 +N，hover 可查看全部绑定；有绑定时提供「清除绑定」一键清空。
  */
 export function AIBindingBar({
   bindings,
@@ -49,67 +47,18 @@ export function AIBindingBar({
 }: {
   /** 当前绑定列表；为空表示未绑定（AI 按用户提问里明确写出的范围作答） */
   bindings: AIBinding[]
-  /** 用户确认新的绑定列表或清空时回调 */
+  /** 用户确认新的绑定列表时回调 */
   onChange: (bindings: AIBinding[]) => void
   /** 禁用修改（生成中或等待写工具确认） */
   disabled?: boolean
 }) {
   const { t } = useTranslation()
-  const [namespaces, setNamespaces] = useState<NamespaceModel[] | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [failed, setFailed] = useState(false)
   // 弹层打开期间的草稿（`空间` / `空间/项目` 列表）；null = 弹层关闭，此时直接展示 props。
   const [draft, setDraft] = useState<string[] | null>(null)
 
   const selected = useMemo(() => bindings.map(aiBindingKey), [bindings])
-
-  /** 打开弹层时按需拉一次可见空间/项目列表；已有数据直接复用。 */
-  const load = () => {
-    if (namespaces || loading) return
-    setLoading(true)
-    setFailed(false)
-    api
-      .GET(API.namespaces, {
-        params: { query: { page: 1, pageSize: BINDING_LIST_PAGE_SIZE } },
-      })
-      .then(({ data, error }) => {
-        if (error) throw new Error(error.message ?? String(error))
-        setNamespaces(data?.items ?? [])
-      })
-      .catch(() => setFailed(true))
-      .finally(() => setLoading(false))
-  }
-
-  /** 选项 = 每个可见空间（绑定整个空间）+ 空间下的项目；
-   *  已绑定但不在列表里的旧项（项目已删/权限收紧）由 SearchableSelect 回退显示原始值，
-   *  不会凭空消失。
-   *  label 用 `空间/项目` 全名：项目名在不同空间可能重名，只显示项目名无法分辨
-   *  绑定到了哪个空间；空间项则标注「全部项目」，与单项目选项区分开。
-   *  没有任何可见项目的空间不提供空间级选项，绑定一个没有可查询项目的空空间没有意义。
-   *  chip 端靠 maxTagCount + 宽度截断控制长度。
-   *  列表按需加载：未打开过弹层时用当前绑定兜底建选项，保证 chip 从首帧起就有 label。 */
-  const options = useMemo<SearchableSelectOption[]>(() => {
-    const map = new Map<string, SearchableSelectOption>()
-    for (const ns of namespaces ?? []) {
-      if (ns.projects.length === 0) continue
-      map.set(ns.name, {
-        value: ns.name,
-        label: `${ns.name} · ${t('ai.bindingAllProjects')}`,
-      })
-      for (const p of ns.projects) {
-        map.set(`${ns.name}/${p.name}`, {
-          value: `${ns.name}/${p.name}`,
-          label: `${ns.name}/${p.name}`,
-        })
-      }
-    }
-    for (const b of bindings) {
-      const key = aiBindingKey(b)
-      if (map.has(key)) continue
-      map.set(key, { value: key, label: key })
-    }
-    return [...map.values()]
-  }, [namespaces, bindings, t])
+  // 选项装配与 `@` 提及菜单共用；未打开过弹层时用当前绑定兜底，保证 chip 从首帧起就有 label。
+  const { options, loading, failed, load } = useAIBindingOptions(bindings)
 
   /** 提交一组选择；与当前绑定等价时不重复通知父级。 */
   const commit = (keys: string[]) => {
@@ -152,24 +101,21 @@ export function AIBindingBar({
         disabled ? 'pointer-events-none opacity-60' : ''
       }`}
     >
-      <span className="inline-flex items-center gap-1.5 font-medium text-primary">
-        <AISparklesIcon className="text-[14px]" />
-        {t('ai.bindingLabel')}
-      </span>
       <SearchableSelect
         multiple
         value={draft ?? selected}
         options={options}
         onChange={handleChange}
         onOpenChange={handleOpenChange}
-        placeholder={t('ai.bindingNone')}
+        placeholder={t('ai.bindingAdd')}
         searchPlaceholder={t('common.search')}
         emptyText={emptyText}
-        // 无边框幽灵触发器：只渲染 chips，不再套一层输入框（卡片本身已是容器）。
-        // 紧凑标签：最多展示 2 个绑定项，其余折叠成 +N（hover 看全量）；
-        // 单个 chip 超宽截断，避免长空间名把触发器撑成多行。
-        maxTagCount={2}
-        tagClassName="max-w-[10rem] rounded-md bg-primary/10 px-1.5 text-[11px] text-foreground"
+        // 无边框幽灵触发器：只渲染 chips，不再套一层输入框（输入壳本身已是容器）。
+        // 最多展示 5 个绑定项，其余折叠成 +N（hover 看全量）。
+        maxTagCount={MAX_VISIBLE_BINDINGS}
+        // 空间/项目名完整显示：长文本换行，不做省略号截断。
+        noTruncate
+        tagClassName="max-w-full break-words rounded-md bg-primary/10 px-1.5 text-[11px] text-foreground"
         className="min-h-0 w-fit max-w-full rounded-lg border-0 bg-transparent px-1 py-0.5 text-[12px] shadow-none transition-colors hover:bg-primary/5"
         // 触发器按 chips 收缩（w-fit），下拉若跟随 trigger 宽度会把 `空间/项目` 截断；
         // 弹层给独立宽度，保证选项与搜索框可读。
@@ -186,7 +132,6 @@ export function AIBindingBar({
           {t('ai.bindingClear')}
         </button>
       )}
-      <span className="text-faint">{t('ai.bindingHint')}</span>
     </div>
   )
 }

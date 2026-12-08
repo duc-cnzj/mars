@@ -833,13 +833,19 @@ export default {
       emptyHint:
         'Ask AI to investigate containers, read logs, or deploy. Write actions always ask for your approval first.',
       placeholder:
-        'Describe your question. Enter to send, Shift+Enter for a new line, ↑/↓ for history',
+        'Describe your question. Enter to send, Shift+Enter for a new line, ↑/↓ for history, @ to bind a project',
       confirmPlaceholder: 'Confirm the write action above first',
       inputHint:
-        'History is stored in this browser. Verify AI conclusions against reality. Commands: /new for a new chat, /clear to clear the current one.',
+        'History is stored in this browser. Verify AI conclusions against reality. Commands: /new for a new chat, /clear to clear the current one; type @ to quickly bind a project.',
       commandHintLabel: 'Available commands',
       commandNewHint: 'Start a new conversation; the current one stays in history',
       commandClearHint: 'Delete the current conversation immediately (no confirmation)',
+      mentionLabel: 'Bind a namespace/project',
+      mentionEmpty: 'No matching namespaces/projects',
+      mentionBound: 'Bound',
+      mentionAdd: 'Bind',
+      mentionAddHint:
+        'Same as typing @: pick a namespace/project to bind; it appears as a chip inside the input (not written into the message)',
       bindingSwitched:
         'Binding scope changed. A new conversation was started; the previous one stays in history.',
       send: 'Send',
@@ -863,11 +869,8 @@ export default {
     logPrompt:
       'Use the mars MCP tools to inspect project {{project}} (project_id={{id}}): recent events and container logs. Identify any anomalies and give a conclusion.',
     cardEntry: 'Ask AI',
-    bindingLabel: 'Bound to',
-    bindingNone: 'No scope bound',
+    bindingAdd: '＋ Bind namespace/project',
     bindingAllProjects: 'All projects',
-    bindingHint:
-      'AI answers about the selected namespaces/projects unless your question names another; switching the binding starts a new conversation',
     bindingClear: 'Clear',
     bindingLoadFailed: 'Failed to load namespaces/projects. Please try again.',
     quickPromptsLabel: 'Common questions',

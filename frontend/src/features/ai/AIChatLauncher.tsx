@@ -38,6 +38,7 @@ import { AIBindingBar } from './AIBindingBar'
 import { AIQuickPrompts } from './AIQuickPrompts'
 import { ChatMessage, formatArguments, type ToolOutcome } from './ChatMessage'
 import { aiBindingKey, type AIBinding } from './AIContext'
+import { useAIBindingOptions } from './useAIBindingOptions'
 
 /** 空消息/空绑定常量：保证「空态」下引用稳定，避免无谓重渲染。 */
 const EMPTY_MESSAGES: ChatMessageModel[] = []
@@ -65,6 +66,37 @@ function parseSlashCommand(text: string): SlashCommand | null {
 function normalizePrompt(prompt?: string): string | undefined {
   const value = prompt?.replace(/\s+/g, ' ').trim()
   return value ? value : undefined
+}
+
+/** `@` 提及菜单最多渲染的行数：空间/项目通常不多，防止极端规模一次性铺满输入区。 */
+const MENTION_RENDER_LIMIT = 50
+
+/** 光标前正在输入的 `@` 提及：`start` 是 @ 的下标，`query` 是 @ 之后、光标之前的关键词。 */
+interface MentionQuery {
+  start: number
+  query: string
+}
+
+/**
+ * 解析光标前正在输入的 `@` 提及。
+ * 只认行首/空白后的 @，或前一个字符不属于邮箱本地部分字符（如中文紧挨 @ 也能触发）；
+ * `foo@bar.com` 这类正常文本不会被误判。关键词里出现空白即认为提及已结束。
+ */
+function parseMention(value: string, caret: number): MentionQuery | null {
+  const before = value.slice(0, Math.max(0, Math.min(caret, value.length)))
+  const at = before.lastIndexOf('@')
+  if (at < 0) return null
+  if (at > 0 && /[A-Za-z0-9._%+-]/.test(before[at - 1])) return null
+  const query = before.slice(at + 1)
+  if (/\s/.test(query)) return null
+  return { start: at, query }
+}
+
+/** 把 `空间/项目` 选项值还原成绑定对象（按首个 / 切分，项目名本身可含 /）。 */
+function toBinding(value: string): AIBinding {
+  const at = value.indexOf('/')
+  if (at < 0) return { namespace: value }
+  return { namespace: value.slice(0, at), project: value.slice(at + 1) }
 }
 
 /** 光标是否停在首行且无选区：此时 ↑ 才回溯历史，其余情况交给默认的光标移动。 */
@@ -101,6 +133,8 @@ function getActive(store: ChatStore): ChatSession | null {
  * - 生成中可「停止」中断 SSE，已生成的内容保留；
  * - 输入框 ↑/↓ 像命令行一样回溯当前会话已发送的问题（未发送的草稿会暂存并恢复）；
  * - 输入框支持内置命令（整条消息精确命中才触发）：`/new` 新建对话、`/clear` 清除当前对话；
+ * - 绑定唯一来源是输入区 chips：输入 `@` 或点「@ 绑定」只是添加入口，选中后 chip 出现在
+ *   输入框内，不往正文写 `@文本`（避免绑定被「正文 + bindings」双信号下发给模型）；
  * - 场景入口（项目诊断/日志分析）带来的问题在打开时自动发送；
  * - 「历史对话」可切换此前的会话，每段会话恢复当时的绑定范围；
  * - 换绑不会污染旧会话：已有内容时另开一段新会话，旧会话保留在历史里。
@@ -188,12 +222,19 @@ export function AIChatLauncher({
   /** 命令提示里当前高亮的下标（↑/↓ 在提示项间移动，不复用历史回溯游标）。 */
   const [commandIndex, setCommandIndex] = useState(0)
 
-  // 回填历史后把光标移到末尾：等本次提交写入 DOM 值后再设置选区。
+  // 输入值写回 DOM 后再复位光标：历史回填移到末尾，选中 `@` 项后回到删除处。
   useEffect(() => {
-    if (!caretToEndRef.current) return
-    caretToEndRef.current = false
     const el = textareaRef.current
-    if (el) el.setSelectionRange(el.value.length, el.value.length)
+    if (!el) return
+    if (caretToEndRef.current) {
+      caretToEndRef.current = false
+      el.setSelectionRange(el.value.length, el.value.length)
+      return
+    }
+    if (mentionCaretRef.current === null) return
+    const caret = mentionCaretRef.current
+    mentionCaretRef.current = null
+    el.setSelectionRange(caret, caret)
   }, [draft])
 
   /** 退出历史浏览，回到「输入的是草稿」的正常编辑态。 */
@@ -211,6 +252,80 @@ export function AIChatLauncher({
   const activeSession = getActive(store)
   const messages = activeSession?.messages ?? EMPTY_MESSAGES
   const bindings = activeSession?.bindings ?? EMPTY_BINDINGS
+
+  /** 输入框里正在输入的 `@` 提及；null = 未触发。 */
+  const [mention, setMention] = useState<MentionQuery | null>(null)
+  /** 被 Esc 主动收起的提及起点：同一个 @ 不再自动重开，换新的 @ 才恢复。 */
+  const mentionDismissedRef = useRef<number | null>(null)
+  /** 提及菜单当前高亮下标。 */
+  const [mentionIndex, setMentionIndex] = useState(0)
+  /** 选中提及后要回填的光标位置（等受控值写回 DOM 后再设置选区）。 */
+  const mentionCaretRef = useRef<number | null>(null)
+  /** 绑定选项与绑定条共用同一份装配逻辑，保证两处可选范围一致。 */
+  const {
+    options: bindingOptions,
+    loading: bindingLoading,
+    failed: bindingFailed,
+    load: loadBindingOptions,
+  } = useAIBindingOptions(bindings)
+  /** 已绑定的项：提及菜单里标记出来，选择已绑定项时只清掉 @ 文本、不重复添加。 */
+  const boundKeys = useMemo(() => new Set(bindings.map(aiBindingKey)), [bindings])
+  /** 提及候选：按关键词过滤 `空间/项目`；关键词为空时展示全部（上限 MENTION_RENDER_LIMIT）。 */
+  const mentionMatches = useMemo(() => {
+    if (!mention) return []
+    const query = mention.query.trim().toLowerCase()
+    const list = query
+      ? bindingOptions.filter(
+          (option) =>
+            option.value.toLowerCase().includes(query) ||
+            option.label.toLowerCase().includes(query),
+        )
+      : bindingOptions
+    return list.slice(0, MENTION_RENDER_LIMIT)
+  }, [bindingOptions, mention])
+  /** 高亮项索引收敛：输入收窄后可能越界，读取时按当前候选数收敛。 */
+  const activeMentionIndex =
+    mentionMatches.length === 0 ? 0 : Math.min(mentionIndex, mentionMatches.length - 1)
+
+  // 关键词变化后高亮回到第一条，避免沿用上一次的索引落到别的项目上。
+  useEffect(() => {
+    setMentionIndex(0)
+  }, [mention?.query])
+
+  const mentionActive = mention !== null
+  // 提及菜单出现时按需拉一次空间/项目列表；已有数据直接复用。
+  // 依赖布尔值而非 mention 对象：逐字输入不重复触发；load 身份稳定，失败也不会形成
+  // 「失败 → 重渲染 → 再请求」死循环，关闭后重新打开 @ 时才显式重试。
+  useEffect(() => {
+    if (mentionActive) loadBindingOptions()
+  }, [mentionActive, loadBindingOptions])
+
+  /** 依据当前值与光标位置同步 `@` 提及状态；生成中/等待确认时不提供换绑入口（与绑定条置灰一致）。 */
+  const syncMention = useCallback((value: string, caret: number) => {
+    if (streamingRef.current || pendingRef.current !== null) {
+      setMention(null)
+      return
+    }
+    const parsed = parseMention(value, caret)
+    if (!parsed) {
+      mentionDismissedRef.current = null
+      setMention(null)
+      return
+    }
+    // Esc 收起后，同一个 @ 继续输入也不再弹回；删除或重新输入 @ 后才恢复。
+    if (mentionDismissedRef.current === parsed.start) {
+      setMention(null)
+      return
+    }
+    mentionDismissedRef.current = null
+    setMention(parsed)
+  }, [])
+
+  /** 收起提及菜单并清掉「被 Esc 抑制」标记：程序化改空草稿（发送/命令/常见问题）时用。 */
+  const clearMention = useCallback(() => {
+    mentionDismissedRef.current = null
+    setMention(null)
+  }, [])
 
   /** 当前会话已发送的用户消息（旧 → 新），↑/↓ 在这份列表上回溯。 */
   const inputHistory = useMemo(
@@ -300,15 +415,23 @@ export function AIChatLauncher({
       (session) => session.messages.length === 0,
     )
     if (stored.sessions.length > 0 && memoryEmpty) {
+      // 本次是带上下文的入口（项目卡片「问 AI」等）：历史会话只挂进列表，当前会话
+      // 仍只带本次入口绑定。否则异步就绪的历史恢复会把旧活跃会话顶上来，
+      // 表现为「点 A 项目却默认绑定了上一次的项目」。
+      if (initialBinding) {
+        const session = makeSession([initialBinding])
+        applyStore({ activeId: session.id, sessions: [session, ...stored.sessions] })
+        return
+      }
       applyStore(stored)
       return
     }
-    // 换账号且新账号没有历史：丢掉上一个人的内存会话，从空白开始。
+    // 换账号且新账号没有历史：丢掉上一个人的内存会话，从本次入口绑定（若有）开始。
     if (switchingUser) {
-      const session = makeSession([])
+      const session = makeSession(initialBinding ? [initialBinding] : [])
       applyStore({ activeId: session.id, sessions: [session] })
     }
-  }, [email, applyStore])
+  }, [email, applyStore, initialBinding])
 
   // 会话变化后防抖落盘：流式增量不应该每个 token 都写一次 localStorage。
   useEffect(() => {
@@ -412,21 +535,25 @@ export function AIChatLauncher({
       const next = [...active.messages, { role: 'user', content } as ChatMessageModel]
       setMessages(next)
       resetHistoryNav()
+      // 发送后正文清空，一并收起 `@` 菜单，避免菜单挂在空输入上。
+      clearMention()
       setDraft('')
       void run((signal) =>
         streamChat(next, active.bindings, localeRef.current, signal, handleEvent),
       )
     },
-    [handleEvent, resetHistoryNav, run, setMessages],
+    [clearMention, handleEvent, resetHistoryNav, run, setMessages],
   )
 
   /** 常见问题填充属于新输入而非历史回溯：先退出浏览态，避免 ↑ 拿到错位的游标。 */
   const fillDraft = useCallback(
     (value: string) => {
       resetHistoryNav()
+      // 填充的是完整问题文本，不是 `@` 编辑态：收起可能残留的提及菜单。
+      clearMention()
       setDraft(value)
     },
-    [resetHistoryNav],
+    [clearMention, resetHistoryNav],
   )
 
   /** 提交写工具确认结果；消息数组原样回传 need_confirm 帧里的状态。 */
@@ -541,10 +668,11 @@ export function AIChatLauncher({
     (command: SlashCommand) => {
       if (streamingRef.current || pendingRef.current) return
       resetHistoryNav()
+      clearMention()
       setDraft('')
       runSlashCommand(command)
     },
-    [resetHistoryNav, runSlashCommand],
+    [clearMention, resetHistoryNav, runSlashCommand],
   )
 
   /** 提交输入框：命中内置命令就在本地执行（不发给模型），否则按普通问题发送。 */
@@ -613,6 +741,53 @@ export function AIChatLauncher({
     },
     [applyStore, resetRoundState, t],
   )
+
+  /**
+   * 选中 `@` 提及项：删掉输入里的 `@关键词`，把该空间/项目加入当前绑定。
+   * 绑定是输入区 chips 的唯一来源：选中后 chip 立即出现在输入框内，正文保持纯问题文本，
+   * 不再往消息里写 `@文本`（避免同一绑定被「正文 + bindings」双信号下发给模型）。
+   * 已绑定的项不重复添加；换绑语义完全复用 handleBindingsChange。
+   */
+  const pickMention = useCallback(
+    (value: string) => {
+      if (!mention) return
+      if (streamingRef.current || pendingRef.current !== null) return
+      const end = mention.start + 1 + mention.query.length
+      mentionCaretRef.current = mention.start
+      mentionDismissedRef.current = null
+      setMention(null)
+      setDraft(draft.slice(0, mention.start) + draft.slice(end))
+      resetHistoryNav()
+      if (!bindings.some((item) => aiBindingKey(item) === value)) {
+        handleBindingsChange([...bindings, toBinding(value)])
+      }
+    },
+    [bindings, draft, handleBindingsChange, mention, resetHistoryNav],
+  )
+
+  /**
+   * 点击输入区「@ 绑定」入口：在光标处补一个 `@` 并展开提及菜单（与手动输入 @ 同一状态机）。
+   * 光标前不是空白时补一个空格，避免 `foo@` 被邮箱规则当成普通文本。
+   */
+  const openMentionPicker = useCallback(() => {
+    if (streamingRef.current || pendingRef.current !== null) return
+    // 菜单已展开时不再重复插入 @，只把焦点交回输入框（避免连点按钮堆出多个 @）。
+    if (mention) {
+      textareaRef.current?.focus()
+      return
+    }
+    const el = textareaRef.current
+    const start = el?.selectionStart ?? draft.length
+    const end = el?.selectionEnd ?? start
+    const needsSpace = start > 0 && !/\s/.test(draft[start - 1])
+    const prefix = needsSpace ? ' @' : '@'
+    setDraft(draft.slice(0, start) + prefix + draft.slice(end))
+    mentionCaretRef.current = start + prefix.length
+    mentionDismissedRef.current = null
+    setMention({ start: start + (needsSpace ? 1 : 0), query: '' })
+    resetHistoryNav()
+    el?.focus()
+  }, [draft, mention, resetHistoryNav])
 
   // 场景入口：按 nonce 只处理一次新上下文（追加绑定 + 自动发送问题）。
   // 与手动换绑同语义：新增绑定且已有历史时另起会话，保证首条问题只按新范围作答。
@@ -834,14 +1009,6 @@ export function AIChatLauncher({
           </AlertDialogContent>
         </AlertDialog>
 
-        <div className="border-b border-line px-4 py-2">
-          <AIBindingBar
-            bindings={bindings}
-            onChange={handleBindingsChange}
-            disabled={streaming || pending !== null}
-          />
-        </div>
-
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {messages.length === 0 && !streaming ? (
             <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
@@ -902,6 +1069,14 @@ export function AIChatLauncher({
         <div className="border-t border-line px-4 py-3">
           {/* 一体化输入壳：textarea 无边框，聚焦态由外层 ring 表达；工具条常驻在输入区底部。 */}
           <div className="rounded-xl border border-line bg-surface shadow-sm transition-[border-color,box-shadow] focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15">
+            {/* 绑定 chips：输入区内唯一来源。@ 与下拉选择器都只是添加入口，顶部不再重复展示。 */}
+            <div className="border-b border-line px-2 py-1.5">
+              <AIBindingBar
+                bindings={bindings}
+                onChange={handleBindingsChange}
+                disabled={streaming || pending !== null}
+              />
+            </div>
             {/* 输入 `/` 时的命令提示：↑/↓ 选择、Enter 执行、点击等同选中执行。 */}
             {commandMatches.length > 0 && (
               <ul aria-label={t('ai.chat.commandHintLabel')} className="border-b border-line p-1">
@@ -928,18 +1103,109 @@ export function AIChatLauncher({
                 ))}
               </ul>
             )}
+            {/* 输入 `@` 时的绑定提及：↑/↓ 选择、Enter/Tab 确认、Esc 收起，点击等同选中。 */}
+            {mention && (
+              <div data-slot="ai-mention-menu" className="border-b border-line p-1">
+                <p className="px-2 py-1 text-[11px] font-medium text-primary">
+                  {t('ai.chat.mentionLabel')}
+                </p>
+                {mentionMatches.length === 0 ? (
+                  <p className="px-2 py-1.5 text-[12px] text-faint">
+                    {bindingLoading
+                      ? t('common.loading')
+                      : bindingFailed
+                        ? t('ai.bindingLoadFailed')
+                        : t('ai.chat.mentionEmpty')}
+                  </p>
+                ) : (
+                  <ul aria-label={t('ai.chat.mentionLabel')} className="max-h-64 overflow-y-auto">
+                    {mentionMatches.map((option, index) => (
+                      <li key={option.value}>
+                        <button
+                          type="button"
+                          aria-current={index === activeMentionIndex ? 'true' : undefined}
+                          // 阻止默认 focus 转移，选择后输入框仍保持焦点
+                          onMouseDown={(e) => e.preventDefault()}
+                          onMouseEnter={() => setMentionIndex(index)}
+                          onClick={() => pickMention(option.value)}
+                          className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] transition-colors ${
+                            index === activeMentionIndex
+                              ? 'bg-accent text-ink'
+                              : 'text-mute hover:bg-accent hover:text-ink'
+                          }`}
+                        >
+                          {/* 空间/项目名完整显示：长文本换行，不做省略号截断 */}
+                          <span className="min-w-0 flex-1 break-words">{option.label}</span>
+                          {boundKeys.has(option.value) && (
+                            <span className="shrink-0 text-[11px] text-faint">
+                              {t('ai.chat.mentionBound')}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const { value } = e.target
+                setDraft(value)
+                // selectionStart 在某些合成事件里缺失：回退到末尾，仍能正确解析光标前的 @。
+                const caret =
+                  typeof e.target.selectionStart === 'number'
+                    ? e.target.selectionStart
+                    : value.length
+                syncMention(value, caret)
+              }}
+              // 光标移动（←/→/Home/End 或鼠标点击）不触发 onChange，但会把光标移出/移入
+              // `@关键词` 范围——重解析一次，保证菜单状态与光标一致，避免停在过期的提及上。
+              onKeyUp={(e) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+                const el = e.currentTarget
+                syncMention(el.value, el.selectionStart ?? el.value.length)
+              }}
+              onClick={(e) => {
+                const el = e.currentTarget
+                syncMention(el.value, el.selectionStart ?? el.value.length)
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                // 输入法组合态下方向键用于选词，不接管任何导航。
+                if (e.nativeEvent.isComposing) return
+                // 提及菜单展开时优先接管导航/确认，避免 Enter 把半截 `@关键词` 发给模型。
+                if (mention) {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    // Esc 收起后同一个 @ 不再弹回，换新的 @ 才恢复。
+                    mentionDismissedRef.current = mention.start
+                    setMention(null)
+                    return
+                  }
+                  if (mentionMatches.length > 0) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault()
+                      const delta = e.key === 'ArrowDown' ? 1 : -1
+                      setMentionIndex((index) =>
+                        Math.min(Math.max(index + delta, 0), mentionMatches.length - 1),
+                      )
+                      return
+                    }
+                    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                      e.preventDefault()
+                      const target = mentionMatches[activeMentionIndex]
+                      if (target) pickMention(target.value)
+                      return
+                    }
+                  }
+                }
+                if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   submitInput()
                   return
                 }
-                // 输入法组合态下方向键用于选词，不接管提示导航与历史回溯。
-                if (e.nativeEvent.isComposing) return
                 // 命令提示展开时 ↑/↓ 移动高亮，优先于历史回溯。
                 if (commandMatches.length > 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
                   e.preventDefault()
@@ -961,6 +1227,8 @@ export function AIChatLauncher({
                     historyCursorRef.current = history.length - 1
                     e.preventDefault()
                     caretToEndRef.current = true
+                    // 回溯是程序化改写草稿：收起可能残留的 `@` 菜单（如「无匹配」态下 ↓/↑）。
+                    clearMention()
                     setDraft(history[history.length - 1])
                     return
                   }
@@ -968,6 +1236,7 @@ export function AIChatLauncher({
                   historyCursorRef.current = cursor - 1
                   e.preventDefault()
                   caretToEndRef.current = true
+                  clearMention()
                   setDraft(history[cursor - 1])
                   return
                 }
@@ -978,12 +1247,14 @@ export function AIChatLauncher({
                   if (cursor < history.length - 1) {
                     historyCursorRef.current = cursor + 1
                     caretToEndRef.current = true
+                    clearMention()
                     setDraft(history[cursor + 1])
                     return
                   }
                   // 越过最新一条：恢复浏览前暂存的草稿，回到正常编辑态。
                   historyCursorRef.current = -1
                   caretToEndRef.current = true
+                  clearMention()
                   setDraft(stashedDraftRef.current)
                 }
               }}
@@ -995,22 +1266,34 @@ export function AIChatLauncher({
               className="block max-h-40 min-h-[3.5rem] w-full resize-none bg-transparent px-3.5 py-2.5 text-[13px] leading-relaxed text-ink outline-none placeholder:text-faint disabled:opacity-60"
             />
             <div className="flex items-center justify-between gap-3 px-2.5 pb-2">
-              {/* 免确认开关与发送按钮同一行：高风险选项紧贴执行入口，勾选后立即生效；
-                  开关状态按用户持久化到 localStorage，刷新后保持。 */}
-              <label
-                className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-mute"
-                title={t('ai.chat.autoApproveHint')}
-              >
-                <input
-                  type="checkbox"
-                  checked={autoApprove}
-                  onChange={(e) => toggleAutoApprove(e.target.checked)}
-                  className="size-3.5 cursor-pointer accent-destructive"
-                />
-                <span className={autoApprove ? 'font-medium text-destructive' : ''}>
-                  {t('ai.chat.autoApprove')}
-                </span>
-              </label>
+              <div className="flex items-center gap-3">
+                {/* `@` 绑定入口：与键盘输入 @ 走同一状态机，选中后 chip 出现在上方绑定行。 */}
+                <button
+                  type="button"
+                  onClick={openMentionPicker}
+                  disabled={streaming || pending !== null}
+                  title={t('ai.chat.mentionAddHint')}
+                  className="rounded px-1 py-0.5 text-[11px] text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  @ {t('ai.chat.mentionAdd')}
+                </button>
+                {/* 免确认开关与发送按钮同一行：高风险选项紧贴执行入口，勾选后立即生效；
+                    开关状态按用户持久化到 localStorage，刷新后保持。 */}
+                <label
+                  className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-mute"
+                  title={t('ai.chat.autoApproveHint')}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoApprove}
+                    onChange={(e) => toggleAutoApprove(e.target.checked)}
+                    className="size-3.5 cursor-pointer accent-destructive"
+                  />
+                  <span className={autoApprove ? 'font-medium text-destructive' : ''}>
+                    {t('ai.chat.autoApprove')}
+                  </span>
+                </label>
+              </div>
               {streaming ? (
                 <Button size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={stop}>
                   <Icon name="pause" />
