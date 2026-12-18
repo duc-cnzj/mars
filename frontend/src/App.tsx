@@ -73,7 +73,7 @@ import './themes/lavender.css'
 /** 应用根：主题作用域包裹路由，认证 + Toast + 布局全在这层编排 */
 export default function App() {
   const { theme, setTheme } = useTheme()
-  // 主题快捷键：Ctrl/⌘ + Shift + ，/ 。按注册顺序循环切换（编辑态不接管）
+  // 主题快捷键：Ctrl/⌘ + Shift + , 按注册顺序循环切换（编辑态不接管）
   useThemeHotkeys({ theme, setTheme })
 
   // shadcn 门户组件（Dialog/Dropdown/Select）渲染在 body 层级，

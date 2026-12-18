@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -111,6 +112,8 @@ export const TopologyGraph = forwardRef<TopologyGraphHandle, TopologyGraphProps>
     // 拖拽/平移手势态（ref，不参与渲染）
     const dragRef = useRef<DragState | null>(null)
     const panRef = useRef<PanState | null>(null)
+    // 当前手势的 window 监听清理函数：手势结束/被 pointercancel/组件卸载时统一摘除
+    const gestureCleanupRef = useRef<(() => void) | null>(null)
 
     /** 客户端坐标 → 世界坐标：世界组 CTM 逆变换（含 translate+scale） */
     const toWorld = useCallback((clientX: number, clientY: number): Vec => {
@@ -241,16 +244,6 @@ export const TopologyGraph = forwardRef<TopologyGraphHandle, TopologyGraphProps>
       [toWorld, posRef, applyNodeTransform],
     )
 
-    /** 拖拽结束：移 listener；<3px 视为点击 → 选中节点；无论何种都恢复模拟 */
-    const handleWindowUp = useCallback(() => {
-      const d = dragRef.current
-      dragRef.current = null
-      window.removeEventListener('pointermove', handleWindowMove)
-      window.removeEventListener('pointerup', handleWindowUp)
-      if (d && !d.moved) onSelect(d.id)
-      endDrag()
-    }, [handleWindowMove, onSelect, endDrag])
-
     /** 节点 pointerdown：启动拖拽手势（暂停模拟），并区分 click 与 drag */
     const handleNodePointerDown = useCallback(
       (e: ReactPointerEvent<SVGGElement>, id: string) => {
@@ -266,10 +259,33 @@ export const TopologyGraph = forwardRef<TopologyGraphHandle, TopologyGraphProps>
         }
         beginDrag(id)
         onHover(null)
+        const cleanup = () => {
+          window.removeEventListener('pointermove', handleWindowMove)
+          window.removeEventListener('pointerup', up)
+          window.removeEventListener('pointercancel', cancel)
+          if (gestureCleanupRef.current === cleanup) gestureCleanupRef.current = null
+        }
+        // 拖拽结束：移 listener；<3px 视为点击 → 选中节点；无论何种都恢复模拟
+        const up = () => {
+          const d = dragRef.current
+          dragRef.current = null
+          cleanup()
+          if (d && !d.moved) onSelect(d.id)
+          endDrag()
+        }
+        // 指针被系统取消（触控/切窗）：结束拖拽但不当作点击
+        const cancel = () => {
+          dragRef.current = null
+          cleanup()
+          endDrag()
+        }
+        gestureCleanupRef.current?.()
+        gestureCleanupRef.current = cleanup
         window.addEventListener('pointermove', handleWindowMove)
-        window.addEventListener('pointerup', handleWindowUp)
+        window.addEventListener('pointerup', up)
+        window.addEventListener('pointercancel', cancel)
       },
-      [toWorld, posRef, beginDrag, onHover, handleWindowMove, handleWindowUp],
+      [toWorld, posRef, beginDrag, onHover, handleWindowMove, onSelect, endDrag],
     )
 
     /** 平移移动：按手势起始视图增量更新（闭包捕获 startView，无陈旧问题） */
@@ -295,19 +311,6 @@ export const TopologyGraph = forwardRef<TopologyGraphHandle, TopologyGraphProps>
       })
     }, [])
 
-    /** 平移结束：<3px 视为背景点击 → 清空选中与悬浮 */
-    const handlePanUp = useCallback(() => {
-      const p = panRef.current
-      panRef.current = null
-      setPanning(false)
-      window.removeEventListener('pointermove', handlePanMove)
-      window.removeEventListener('pointerup', handlePanUp)
-      if (p && !p.moved) {
-        onSelect(null)
-        onHover(null)
-      }
-    }, [handlePanMove, onSelect, onHover])
-
     /** 空白处 pointerdown：启动平移手势（<3px 视为背景点击 → 取消选中） */
     const handleBackgroundPointerDown = useCallback(
       (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -318,10 +321,49 @@ export const TopologyGraph = forwardRef<TopologyGraphHandle, TopologyGraphProps>
           startView: view,
           moved: false,
         }
+        const cleanup = () => {
+          window.removeEventListener('pointermove', handlePanMove)
+          window.removeEventListener('pointerup', up)
+          window.removeEventListener('pointercancel', cancel)
+          if (gestureCleanupRef.current === cleanup) gestureCleanupRef.current = null
+        }
+        // 平移结束：<3px 视为背景点击 → 清空选中与悬浮
+        const up = () => {
+          const p = panRef.current
+          panRef.current = null
+          setPanning(false)
+          cleanup()
+          if (p && !p.moved) {
+            onSelect(null)
+            onHover(null)
+          }
+        }
+        // 指针被系统取消：结束平移但不当作背景点击
+        const cancel = () => {
+          panRef.current = null
+          setPanning(false)
+          cleanup()
+        }
+        gestureCleanupRef.current?.()
+        gestureCleanupRef.current = cleanup
         window.addEventListener('pointermove', handlePanMove)
-        window.addEventListener('pointerup', handlePanUp)
+        window.addEventListener('pointerup', up)
+        window.addEventListener('pointercancel', cancel)
       },
-      [view, handlePanMove, handlePanUp],
+      [view, handlePanMove, onSelect, onHover],
+    )
+
+    // 卸载时手势未结束：摘除 window 监听、清空手势态；节点拖拽中还要恢复父级 draggingId
+    useEffect(
+      () => () => {
+        const midDrag = dragRef.current !== null
+        dragRef.current = null
+        panRef.current = null
+        gestureCleanupRef.current?.()
+        gestureCleanupRef.current = null
+        if (midDrag) endDrag()
+      },
+      [endDrag],
     )
 
     // 悬浮回调：拖拽期间忽略（避免拖动经过其它节点触发高亮闪烁）

@@ -6,6 +6,9 @@ import { Footer } from './Footer'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { fetchAIChatStatus } from '@/features/ai/aiChatApi'
 import { reportAIUsage } from '@/features/ai/aiApi'
+import { CommandPalette } from '@/features/command/CommandPalette'
+import { ShortcutsHelp } from '@/features/command/ShortcutsHelp'
+import { focusPageSearch } from '@/lib/pageSearch'
 import { AIEntryProvider, type AIBinding, type AIEntry } from '@/features/ai/AIContext'
 import { useAuth } from '@/features/auth/AuthProvider'
 import type { ThemeId } from '@/themes'
@@ -44,6 +47,9 @@ export function AppLayout({
   const isAdmin = location.pathname.startsWith('/admin')
   // AI 助手开关：面板挂布局层，顶栏与页面内场景入口共用同一份对话状态。
   const [aiOpen, setAiOpen] = useState(false)
+  // 全局命令面板（⌘K）与快捷键浮层（?）：挂布局层，任意页面可用
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   // 入口上下文（场景问题 + 项目卡片绑定）与点击序号合并成一个状态：
   // nonce 每次点击递增，编排层据此识别「面板已打开时又点了一次入口」。
   const [aiLaunch, setAiLaunch] = useState<{
@@ -84,6 +90,59 @@ export function AppLayout({
     setAiLaunch({ nonce: 0 })
   }, [])
 
+  // 单一全局快捷键分发器：⌘K 命令面板、`/` 聚焦当前页搜索、`?` 快捷键浮层。
+  // 仅在此处挂一份 window 监听，避免每个 SearchInput 各自注册抢焦点。
+  useEffect(() => {
+    // `?` 键判定：US 键盘 Shift+/ 得 key='?'，部分输入法/布局（中文全角、JIS 等）会给出
+    // '？'、'/' 或 key='Process'；统一用物理键位 code==='Slash' + shiftKey 兜底。
+    const isHelpKey = (e: KeyboardEvent) =>
+      e.key === '?' ||
+      e.key === '？' ||
+      (e.shiftKey && (e.code === 'Slash' || e.key === '/'))
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      const editable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        !!target?.closest('.cm-editor, .monaco-editor')
+      // ⌘K / Ctrl K：任何焦点状态都可用（含输入框内），防浏览器默认
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'k'
+      ) {
+        e.preventDefault()
+        setHelpOpen(false)
+        setPaletteOpen((o) => !o)
+        return
+      }
+      if (e.isComposing) return
+      if (editable) return
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === '/') {
+        // 注册表内部区分页面/弹窗：弹窗打开时只聚焦弹窗内搜索，不穿透到背景
+        if (focusPageSearch()) e.preventDefault()
+        return
+      }
+      // 其他业务弹窗打开时，不劫持 `?`（避免在确认框上再叠一层帮助浮层）
+      const hasDialog =
+        typeof document !== 'undefined' &&
+        typeof document.querySelector === 'function' &&
+        !!document.querySelector('[role="dialog"]')
+      if (hasDialog && !paletteOpen && !helpOpen) return
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && isHelpKey(e)) {
+        e.preventDefault()
+        setPaletteOpen(false)
+        setHelpOpen((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [paletteOpen, helpOpen])
+
   // AI 入口对页面内场景（项目详情里的「AI 诊断」）可见：与顶栏同一套启用判定。
   const aiEntry = useMemo<AIEntry>(
     () => ({
@@ -100,6 +159,7 @@ export function AppLayout({
         theme={theme}
         onSelectTheme={onSelectTheme}
         onOpenAI={() => openAI()}
+        onOpenShortcuts={() => setHelpOpen(true)}
         aiEnabled={aiEnabled !== false}
       />
       <main className="flex-1 px-4 pt-6 pb-3 sm:px-6 lg:px-10">
@@ -115,6 +175,18 @@ export function AppLayout({
       </main>
       {/* 管理后台无底栏（控制台形态）；工作台/事件/令牌保留营销底栏 */}
       {!isAdmin && <Footer />}
+
+      {/* 全局命令面板（⌘K）与快捷键浮层（?） */}
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onOpenAI={(prompt, binding) => openAI(prompt, binding)}
+        aiEnabled={aiEnabled !== false}
+        theme={theme}
+        onSelectTheme={onSelectTheme}
+        onOpenShortcuts={() => setHelpOpen(true)}
+      />
+      <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} />
 
       {/* AI 对话面板（顶栏/场景入口）：服务端编排 */}
       <Suspense fallback={null}>

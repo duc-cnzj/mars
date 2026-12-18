@@ -135,6 +135,11 @@ export function SystemSettings() {
         if (!data) return
         setGroups(data.groups)
       })
+      .catch((e: unknown) => {
+        if (ignore) return
+        setError(e instanceof Error ? e.message : String(e))
+        setGroups([])
+      })
       .finally(() => {
         if (!ignore) setLoading(false)
       })
@@ -147,7 +152,7 @@ export function SystemSettings() {
   const copyValue = async (value: string) => {
     const ok = await copyText(value)
     if (ok) toast.success(t('settings.copied'))
-    else toast.error(t('common.retry'))
+    else toast.error(t('common.copyFailed'))
   }
 
   /** 切换敏感字段明文可见性 */

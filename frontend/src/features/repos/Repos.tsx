@@ -11,6 +11,8 @@ import { Icon } from '@/components/Icons'
 import { Empty, SkeletonList, Tag } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
 import { Input } from '@/components/ui/shadcn/input'
+import { ActiveFilterBar } from '@/components/ActiveFilterBar'
+import { ListSentinel } from '@/components/ListSentinel'
 import { SearchInput } from '@/components/SearchInput'
 import {
   AlertDialog,
@@ -73,7 +75,12 @@ export function Repos() {
   const [adminOnlyOnly, setAdminOnlyOnly] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
+  // 触底追加失败标记：失败后哨兵不再自动重试（否则 loadingMore 翻转重建 observer 会立刻再次触发，形成死循环），
+  // 改为哨兵位展示「重试」按钮由用户显式恢复
+  const [loadMoreError, setLoadMoreError] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  /** 首屏加载失败错误（列表为空时替代「暂无数据」展示 + 就地重试） */
+  const [error, setError] = useState('')
   const [togglingId, setTogglingId] = useState(0)
   // 禁用确认弹窗：null=关闭；非空=确认禁用该仓库（受控弹窗，toggle 成功前不关闭）
   const [toggleTarget, setToggleTarget] = useState<RepoModel | null>(null)
@@ -85,6 +92,9 @@ export function Repos() {
   const [deletingId, setDeletingId] = useState(0)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  /** 最新列表快照：fetchList 闭包据此判断失败时是否已有数据（决定展示错误态还是 toast） */
+  const itemsRef = useRef<RepoModel[]>([])
+  itemsRef.current = items
   const busyRef = useRef(false)
   const refreshingRef = useRef(false)
   /** 上次实际发出的 (条件, page)：刷新完成后的 effect 重跑据此去重 */
@@ -95,6 +105,8 @@ export function Repos() {
   const cond = listCond(debouncedKeyword, adminOnlyOnly)
   const condRef = useRef(cond)
   condRef.current = cond
+  /** 请求序号：每次拉取自增，晚到的旧响应（同条件并发请求/刷新竞态）按序号丢弃 */
+  const reqIdRef = useRef(0)
   const hasMore = items.length < count
 
   const [formOpen, setFormOpen] = useState(false)
@@ -120,11 +132,15 @@ export function Repos() {
 
   const fetchList = useCallback(
     async (p: number, kw?: string, adminOnly = false, append = false) => {
+      const id = ++reqIdRef.current
       busyRef.current = true
       if (append) setLoadingMore(true)
-      else setInitialLoading(true)
+      else {
+        setInitialLoading(true)
+        setLoadMoreError(false)
+      }
+      const reqCond = listCond(kw ?? '', adminOnly)
       try {
-        const reqCond = listCond(kw ?? '', adminOnly)
         const { data, error } = await api.GET(API.repos, {
           params: {
             query: {
@@ -138,21 +154,46 @@ export function Repos() {
         })
         if (error) throw new Error(error.message ?? String(error))
         if (!data) return
-        // 过期响应（条件已变、此响应属于旧条件）：丢弃不落地——
-        // 触底加载的追加页晚到时不能把旧条件的下一页 append 进新结果，否则跨条件污染
-        if (condRef.current !== reqCond) return
+        // 过期响应（条件已变，或同条件下已有更新请求）：丢弃不落地——
+        // 触底加载的追加页晚到时不能把旧条件的下一页 append 进新结果，否则跨条件污染；
+        // 同条件并发（首屏/刷新/翻页交错）也不能让旧响应覆盖新结果
+        if (id !== reqIdRef.current || condRef.current !== reqCond) return
         setItems((prev) => (append ? [...prev, ...data.items] : data.items))
         setCount(data.count)
+        setLoadMoreError(false)
+        if (!append) setError('')
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e))
+        // 过期条件/过期序号的失败不落地：新请求接管 loading 与错误态
+        if (id !== reqIdRef.current || condRef.current !== reqCond) return
+        const msg = e instanceof Error ? e.message : String(e)
+        // 列表为空（首屏/条件切换后）→ 就地错误态 + 重试；已有数据（翻页/刷新）→ 仅 toast，不清空已有内容
+        if (!append && itemsRef.current.length === 0) setError(msg)
+        else {
+          if (append) setLoadMoreError(true)
+          toast.error(msg)
+        }
       } finally {
-        busyRef.current = false
-        setInitialLoading(false)
-        setLoadingMore(false)
+        if (id === reqIdRef.current && condRef.current === reqCond) {
+          busyRef.current = false
+          setInitialLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
     [],
   )
+
+  // 筛选条件变化先清空旧列表：新条件请求失败时才能落错误态，不会把旧条件结果挂在新筛选下；
+  // count 同步归零，否则 hasMore=0<旧count 恒真，哨兵会在错误态下继续触发翻页请求；
+  // 同步置 initialLoading 让骨架屏接管（防抖未落定时 fetch effect 会跳过，中间会闪一帧空态）
+  useEffect(() => {
+    // 条件已变：作废在途请求（序号自增后旧响应落不进 setItems）
+    reqIdRef.current++
+    setItems([])
+    setCount(0)
+    setLoadMoreError(false)
+    setInitialLoading(true)
+  }, [cond])
 
   // 搜索防抖 300ms（SEARCH_DEBOUNCE_MS）：keyword 同步 URL（立即），实际拉取走 debouncedKeyword
   useEffect(() => {
@@ -166,6 +207,8 @@ export function Repos() {
     // 防抖未落定（keyword 已变、debouncedKeyword 尚未跟上）不拉：否则 onChange 里 setPage(1)
     // 会让「深翻页后首次输入」以旧关键词抢拉一次第 1 页（旧数据闪现 + 一次浪费请求）
     if (keyword !== debouncedKeyword) return
+    // 过滤条件刚变、page 尚未重置到 1：跳过「新条件×旧页码」过期请求，第 1 页由 setPage(1) 触发的下一次 effect 承担
+    if (lastCondRef.current !== cond && page !== 1) return
     // 同 (条件, page) 去重：刷新完成后的 effect 重跑不重复拉第 1 页
     if (lastCondRef.current === cond && lastPageRef.current === page) {
       return
@@ -196,7 +239,7 @@ export function Repos() {
     if (!el || !root) return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !busyRef.current && !refreshing) {
+        if (entries[0].isIntersecting && hasMore && !loadMoreError && !busyRef.current && !refreshing) {
           setPage((p) => p + 1)
         }
       },
@@ -204,7 +247,7 @@ export function Repos() {
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasMore, initialLoading, loadingMore, refreshing])
+  }, [hasMore, loadMoreError, initialLoading, loadingMore, refreshing])
 
   const refresh = async () => {
     if (refreshingRef.current) return
@@ -304,7 +347,7 @@ export function Repos() {
   const copyId = async (id: number) => {
     const ok = await copyText(String(id))
     if (ok) toast.success(t('repos.copyId'))
-    else toast.error(t('common.retry'))
+    else toast.error(t('common.copyFailed'))
   }
 
   // 导出全部 repo 为 JSON：文件内容与导入请求体同构（{ items }），可直接回导入
@@ -503,6 +546,39 @@ export function Repos() {
             />
           </div>
         </div>
+        <ActiveFilterBar
+          items={[
+            ...(keyword
+              ? [
+                  {
+                    key: 'search',
+                    label: `${t('common.search')}: ${keyword}`,
+                    onRemove: () => {
+                      setKeyword('')
+                      setPage(1)
+                    },
+                  },
+                ]
+              : []),
+            ...(adminOnlyOnly
+              ? [
+                  {
+                    key: 'adminOnly',
+                    label: t('repos.adminOnly'),
+                    onRemove: () => {
+                      setAdminOnlyOnly(false)
+                      setPage(1)
+                    },
+                  },
+                ]
+              : []),
+          ]}
+          onClearAll={() => {
+            setKeyword('')
+            setAdminOnlyOnly(false)
+            setPage(1)
+          }}
+        />
       </div>
 
       {/* 列表：flex 撑满剩余高度，容器内滚动（对齐旧版 div 内无限加载） */}
@@ -512,6 +588,23 @@ export function Repos() {
       >
         {initialLoading ? (
           <SkeletonList count={8} bare />
+        ) : error && items.length === 0 ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <Empty
+              icon="alert"
+              text={error}
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void fetchList(page, debouncedKeyword, adminOnlyOnly, false)}
+                >
+                  <Icon name="refresh" className="size-3.5" />
+                  {t('common.retry')}
+                </Button>
+              }
+            />
+          </div>
         ) : items.length === 0 ? (
           <div className="flex h-full items-center justify-center p-8">
             <Empty text={t('common.empty')} icon="repo" />
@@ -668,16 +761,14 @@ export function Repos() {
         )}
 
         {/* 无限下拉哨兵：滚到底自动加载下一页；无更多数据时显示到底提示 */}
-        <div ref={sentinelRef} className="flex h-10 items-center justify-center gap-2">
-          {loadingMore ? (
-            <span className="flex items-center gap-1.5 text-[12px] text-mute">
-              <Icon name="loader" className="animate-spin text-[13px]" />
-              {t('common.loadingMore')}
-            </span>
-          ) : items.length > 0 && !hasMore ? (
-            <span className="text-[12px] text-faint">{t('common.noMore')}</span>
-          ) : null}
-        </div>
+        <ListSentinel
+          sentinelRef={sentinelRef}
+          loadingMore={loadingMore}
+          loadMoreError={loadMoreError}
+          hasMore={hasMore}
+          hasItems={items.length > 0}
+          onRetry={() => void fetchList(page, debouncedKeyword, adminOnlyOnly, true)}
+        />
       </div>
 
       {/* 查看项目：列出使用该仓库的项目 + 逐项启停定时休眠 */}

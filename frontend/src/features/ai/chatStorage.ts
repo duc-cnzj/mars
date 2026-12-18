@@ -49,12 +49,15 @@ export function newSessionId(): string {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-/** 由消息推导会话标题：取首条用户消息，空白折叠后按 40 字符截断。 */
+/** 由消息推导会话标题：取首条用户消息，空白折叠后按 40 个字符（码点）截断。 */
 export function deriveSessionTitle(messages: ChatMessage[]): string {
   const first = messages.find((message) => message.role === 'user' && message.content?.trim())
   if (!first?.content) return ''
   const text = first.content.replace(/\s+/g, ' ').trim()
-  return text.length > TITLE_MAX_LENGTH ? `${text.slice(0, TITLE_MAX_LENGTH)}…` : text
+  const chars = Array.from(text)
+  return chars.length > TITLE_MAX_LENGTH
+    ? `${chars.slice(0, TITLE_MAX_LENGTH).join('')}…`
+    : text
 }
 
 /**
@@ -112,18 +115,27 @@ export function saveChatStore(email: string, store: ChatStore): void {
   }
 }
 
-/** 截断单段会话：从 user 消息边界开始，保证不留下孤立的 assistant/tool 片段。 */
+/** 截断单段会话：优先从 user 消息边界开始；窗口内没有 user 时按条数回退，
+ *  并跳过开头孤立的 tool 结果（其对应的 tool_call 已被截掉，留在首条会被模型接口拒绝）。 */
 function pruneMessages(messages: ChatMessage[]): ChatMessage[] {
   if (messages.length <= MAX_STORED_MESSAGES) return messages
   let start = messages.length - MAX_STORED_MESSAGES
   while (start < messages.length && messages[start].role !== 'user') start++
-  if (start >= messages.length) start = messages.length - MAX_STORED_MESSAGES
+  if (start >= messages.length) {
+    start = messages.length - MAX_STORED_MESSAGES
+    while (start < messages.length && messages[start].role === 'tool') start++
+  }
   return messages.slice(start)
 }
 
-/** 解析存储记录；结构不符时返回 null（按损坏数据处理）。 */
+/** 解析存储记录；结构不符或 JSON 非法时返回 null（按损坏数据处理）。 */
 function parseStore(raw: string): ChatStore | null {
-  const parsed: unknown = JSON.parse(raw)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
   const record = parsed as Record<string, unknown>
   if (!Array.isArray(record.sessions)) return null
@@ -164,6 +176,21 @@ function isChatMessage(value: unknown): value is ChatMessage {
   if (role !== 'user' && role !== 'assistant' && role !== 'tool') return false
   if (message.content !== undefined && typeof message.content !== 'string') return false
   if (message.tool_call_id !== undefined && typeof message.tool_call_id !== 'string') return false
-  if (message.tool_calls !== undefined && !Array.isArray(message.tool_calls)) return false
+  if (message.ok !== undefined && typeof message.ok !== 'boolean') return false
+  if (message.tool_calls !== undefined) {
+    if (!Array.isArray(message.tool_calls) || !message.tool_calls.every(isToolCall)) return false
+  }
   return true
+}
+
+/** 运行时结构校验：工具调用必须含 id/type 与 function.name/function.arguments，
+ *  否则渲染工具卡片时会因读取缺失字段崩溃。 */
+function isToolCall(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string' || record.type !== 'function') return false
+  const fn = record.function
+  if (typeof fn !== 'object' || fn === null || Array.isArray(fn)) return false
+  const fnRecord = fn as Record<string, unknown>
+  return typeof fnRecord.name === 'string' && typeof fnRecord.arguments === 'string'
 }

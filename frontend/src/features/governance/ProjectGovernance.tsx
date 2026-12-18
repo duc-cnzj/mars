@@ -354,6 +354,9 @@ export function ProjectGovernance() {
   // 拦截「旧筛选的追加页晚到、被 append 进新筛选结果」的跨条件污染——追加页不可取消，
   // 改落地校验丢弃过期响应
   const filterKeyRef = useRef('')
+  // 请求序号：成功/失败/收尾都校验「是否仍是最后一次请求」，防止旧筛选的晚到错误覆盖新列表，
+  // 或旧请求 finally 提前清掉新请求的 loading/busy 锁
+  const reqIdRef = useRef(0)
   const hasMore = items.length < count
   // 有旧数据时的重取 loading：首载 items 为空走骨架，不进遮罩；搜索/筛选/刷新重取则遮罩旧列表
   const refetching = initialLoading && items.length > 0
@@ -386,6 +389,7 @@ export function ProjectGovernance() {
    *  search/liveness/sort 交给服务端，stats 为搜索命中全量统计。 */
   const fetchList = useCallback(
     async (p: number, append: boolean) => {
+      const id = ++reqIdRef.current
       busyRef.current = true
       if (append) setLoadingMore(true)
       else setInitialLoading(true)
@@ -405,8 +409,8 @@ export function ProjectGovernance() {
         })
         if (err) throw new Error(err.message ?? String(err))
         if (!data) return
-        // 在途响应落地时若过滤条件已切换（旧筛选的追加页晚到）→ 丢弃，不 append 进新筛选结果
-        if (filterKeyRef.current !== filterKey) return
+        // 在途响应落地时若已有更新请求或过滤条件已切换（旧筛选的追加页晚到）→ 丢弃
+        if (id !== reqIdRef.current || filterKeyRef.current !== filterKey) return
         setError('')
         setItems((prev) => (append ? [...prev, ...data.items] : data.items))
         setCount(data.count)
@@ -414,13 +418,18 @@ export function ProjectGovernance() {
         // 仅整页取数（非追加）重播渐入：追加页复用已有动画，避免整表重挂闪断
         if (!append) setVersion((v) => v + 1)
       } catch (e) {
+        // 过期请求的失败同样丢弃：不覆盖新筛选的列表状态，也不弹无关 toast
+        if (id !== reqIdRef.current || filterKeyRef.current !== filterKey) return
         // 追加页失败不清空已加载列表，toast 提示即可；首屏/整页失败落 error 空态
         if (append) toast.error(e instanceof Error ? e.message : String(e))
         else setError(e instanceof Error ? e.message : String(e))
       } finally {
-        busyRef.current = false
-        setInitialLoading(false)
-        setLoadingMore(false)
+        // 仅当前请求负责复位锁/加载态，旧请求收尾不得打断在途的新请求
+        if (id === reqIdRef.current) {
+          busyRef.current = false
+          setInitialLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
     [debouncedKeyword, livenessFilter, timeSort, hibernateOnly],
@@ -437,7 +446,9 @@ export function ProjectGovernance() {
     lastFilterKeyRef.current = filterKey
     lastPageRef.current = page
     void fetchList(page, page > 1)
-  }, [page, filterKey, fetchList])
+    // refreshing 必须进依赖：刷新期间切筛选时本 effect 被 refreshingRef 守卫跳过，
+    // 刷新结束 setRefreshing(false) 需重跑 effect 才能拉取新筛选（否则列表停留在旧条件）
+  }, [page, filterKey, fetchList, refreshing])
 
   /** 手动刷新：回到第 1 页拉最新一版活跃度清单（保留当前搜索/筛选/排序）。
    *  重置期间同步锁 busyRef，阻止触底加载在刷新时连环翻页。 */

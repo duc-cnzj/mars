@@ -298,6 +298,9 @@ export function RepoFormModal({
         if (!alive || error || !data) return
         fillConfig(data.item)
       })
+      .catch(() => {
+        /* 详情拉取失败保持列表已有配置 */
+      })
     return () => {
       alive = false
     }
@@ -306,9 +309,14 @@ export function RepoFormModal({
   // git 项目下拉数据
   useEffect(() => {
     if (!open) return
-    void api.GET(API.gitAllRepos).then(({ data }) => {
-      if (data) setProjects(data.items)
-    })
+    void api
+      .GET(API.gitAllRepos)
+      .then(({ data }) => {
+        if (data) setProjects(data.items)
+      })
+      .catch(() => {
+        /* 仓库列表拉取失败保持空下拉 */
+      })
   }, [open])
 
   // 选中 git 项目后拉取其分支；编辑时切换 git 项目会清空已选分支与通过规则
@@ -330,6 +338,9 @@ export function RepoFormModal({
       .then(({ data }) => {
         if (data) setBranches(data.items)
       })
+      .catch(() => {
+        /* 分支选项拉取失败保持空列表 */
+      })
   }, [open, form.gitProjectId])
 
   // 选中 git 项目后拉取该项目的 stage/job 下拉选项（pipeline 通过规则用）
@@ -345,6 +356,9 @@ export function RepoFormModal({
       .then(({ data }) => {
         if (data)
           setPipelineOptions({ stages: data.stages ?? [], jobs: data.jobs ?? [] })
+      })
+      .catch(() => {
+        /* 编排选项拉取失败保持空列表 */
       })
   }, [open, form.gitProjectId])
 
@@ -375,6 +389,9 @@ export function RepoFormModal({
         .then(({ data, error }) => {
           if (!alive || error || !data) return
           setChartDefaults(data.values)
+        })
+        .catch(() => {
+          /* chart 模板拉取失败保留当前默认值 */
         })
         .finally(() => {
           if (alive) setValuesLoading(false)

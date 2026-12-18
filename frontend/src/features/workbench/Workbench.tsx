@@ -1,61 +1,59 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { SEARCH_DEBOUNCE_MS } from '@/lib/constants'
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
-import {
-  SortableContext,
-  useSortable,
-  arrayMove,
-  rectSortingStrategy,
-} from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
-import type { components } from '@/api/schema'
+import { arrayMove } from '@dnd-kit/sortable'
 import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { toast } from '@/lib/toast'
-import { isMac } from '@/lib/platform'
-import { buildPages } from '@/lib/pagination'
 import { Icon } from '@/components/Icons'
 import { Empty, SkeletonGrid } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
-import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink } from '@/components/ui/shadcn/pagination'
-import { cn } from '@/lib/utils'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/shadcn/tabs'
-import { SearchInput } from '@/components/SearchInput'
 import { AddNamespaceModal } from './AddNamespaceModal'
-import { NamespaceCard } from './NamespaceCard'
 import { useWebsocket } from '@/hooks/useWebsocket'
 import { useHistoryBackGuard } from '@/hooks/useHistoryBackGuard'
+import {
+  buildWorkbenchSearch,
+  parseWorkbenchQuery,
+  type WorkbenchTab,
+} from './workbenchQuery'
+import { PAGE_SIZE } from './workbenchLayout'
+import { WorkbenchToolbar } from './WorkbenchToolbar'
+import { WorkbenchFooter } from './WorkbenchFooter'
+import { WorkbenchGrid } from './WorkbenchGrid'
+import type { NamespaceModel, ProjectModel } from './namespaceCardUtils'
 // 项目详情弹窗静态依赖 TabEdit→CodeEditor(CodeMirror 620KB)/DiffViewer(react-diff-viewer)/prism，
 // 懒加载后这些重依赖延迟到真正点开项目卡片时才拉取，不进工作台首屏。
 const ProjectDetailModal = lazy(() =>
   import('../projects/ProjectDetailModal').then((m) => ({ default: m.ProjectDetailModal })),
 )
 
-type NamespaceModel = components['schemas']['types.NamespaceModel']
-type ProjectModel = components['schemas']['types.ProjectModel']
-type TabKey = 'all' | 'favorite'
+type TabKey = WorkbenchTab
+
 /** 已打开的项目详情弹窗条目：完整 ProjectModel（渲染/初始 tab 用）+ 所在空间名 */
 type OpenEntry = {
   project: ProjectModel
   namespaceName: string
 }
 
-const PAGE_SIZE = 12
-
-// 拖拽性能：NamespaceCard 是重组件（弹窗/工具提示/项目行），memo 后拖拽过程的
-// 反复渲染只落在外层 dnd-kit 节点上，卡片本体引用不变则跳过重渲染。
-const MemoizedNamespaceCard = memo(NamespaceCard)
+/** 命令面板跳转携带的 location.state（选中项目直达弹窗 / 选中空间切「全部」并筛选）。 */
+type PaletteNavState = {
+  paletteOpenProject?: OpenEntry
+  paletteNsSearch?: string
+}
 
 /** 工作台 Tab 选择持久化 key（与旧版 AppContent 的 'active-tabs' 一致） */
 const TABS_KEY = 'active-tabs'
+
+/** 读取本地保存的 Tab 偏好（隐私模式等存储异常时按无偏好处理）。 */
+function readSavedTab(): string | null {
+  try {
+    return localStorage.getItem(TABS_KEY)
+  } catch {
+    return null
+  }
+}
 
 /**
  * 工作台：命名空间列表页。
@@ -64,13 +62,15 @@ const TABS_KEY = 'active-tabs'
  */
 export function Workbench() {
   const { t } = useTranslation()
+  const location = useLocation()
+  const navigate = useNavigate()
 
-  // 初始化从 localStorage 恢复选中 Tab（兼容旧版存的 '1'/'2'），刷新后保持
-  const [tab, setTab] = useState<TabKey>(() => {
-    const saved = localStorage.getItem(TABS_KEY)
-    if (saved === 'favorite' || saved === '2') return 'favorite'
-    return 'all'
-  })
+  // 初始状态从 URL 恢复（?tab= / ?kw=，可分享、刷新保留）：
+  // 无 ?tab= 时回退 localStorage 旧偏好（兼容旧版存的 '1'/'2'）。
+  const [initialQuery] = useState(() =>
+    parseWorkbenchQuery(window.location.search, readSavedTab()),
+  )
+  const [tab, setTab] = useState<TabKey>(initialQuery.tab)
   const [items, setItems] = useState<NamespaceModel[]>([])
   const [count, setCount] = useState(0)
   // 页码初始值从 ?page= 恢复（仅「全部」Tab 有分页），刷新后停留在原页
@@ -80,10 +80,15 @@ export function Workbench() {
     return Number.isInteger(n) && n > 0 ? n : 1
   })
   const [hasMore, setHasMore] = useState(false)
+  // 触底追加失败标记：失败后哨兵不再自动重试（否则 loadingMore 翻转重建 observer 会立刻再次触发，形成死循环），
+  // 改为哨兵位展示「重试」按钮由用户显式恢复
+  const [loadMoreError, setLoadMoreError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [keyword, setKeyword] = useState('')
-  const [debouncedKw, setDebouncedKw] = useState('')
+  // 首屏/整页加载失败原因：无数据时展示错误态 + 重试，不再伪装成「暂无数据」
+  const [error, setError] = useState('')
+  const [keyword, setKeyword] = useState(initialQuery.keyword)
+  const [debouncedKw, setDebouncedKw] = useState(initialQuery.keyword)
   const [addOpen, setAddOpen] = useState(false)
   // 已打开的项目详情弹窗（多开）：从 NamespaceCard 提升到工作台层单一真源，
   // 集合同步到 URL ?open=1,2 持久化——刷新/翻页/切 Tab 都不关弹窗
@@ -114,6 +119,10 @@ export function Workbench() {
   const [listRev, setListRev] = useState(0)
   // 无限滚动的哨兵节点：进入视口即加载下一页
   const sentinelRef = useRef<HTMLDivElement>(null)
+  // 关注 Tab 无限滚动已成功加载到的页码：不能用 items.length 反推下一页——
+  // 取消关注会就地移除卡片并减 count，floor(items.length / PAGE_SIZE) + 1 会回退到已拉过的页，
+  // 触发重复追加（重复 key/重复卡片）；追加失败时页码不前进，重试仍打同一页。
+  const loadedPageRef = useRef(1)
   // 总页数（派生自 count，供分页渲染与键盘翻页 guard 共用）
   const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE))
 
@@ -132,6 +141,9 @@ export function Workbench() {
   // 不依赖会过期的闭包 items；渲染期同步，幂等。
   const itemsRef = useRef(items)
   itemsRef.current = items
+  // 实时总数镜像：删行时判断「是否还有未加载页」（有则不能就地删，见 refreshNamespace / optimisticToggle）
+  const countRef = useRef(count)
+  countRef.current = count
   // 实时 openProjects 镜像：稳定 openProject 回调（memo 生效前提）里读最新已开集合做去重。
   const openProjectsRef = useRef(openProjects)
   openProjectsRef.current = openProjects
@@ -165,7 +177,10 @@ export function Workbench() {
       const seq = ++fetchSeqRef.current
       let corrected = false
       if (append) setLoadingMore(true)
-      else setLoading(true)
+      else {
+        setLoading(true)
+        setLoadMoreError(false)
+      }
       try {
         const { data, error } = await api.GET(API.namespaces, {
           params: {
@@ -192,12 +207,17 @@ export function Workbench() {
           return
         }
         setItems((prev) => (append ? [...prev, ...data.items] : data.items))
+        loadedPageRef.current = p
         setCount(data.count)
+        setLoadMoreError(false)
+        if (!append) setError('')
         // 追加不改 page：page 只代表「当前替换页」，由 Tab/搜索/翻页驱动
         if (!append) goPage(p)
         setHasMore(p * PAGE_SIZE < data.count)
         loadedRef.current = true
       } catch (e) {
+        // 过期请求的失败不落地：新请求已接管 loading 与错误态
+        if (seq !== fetchSeqRef.current) return
         // 首屏且非首页拉取失败（URL 页码越界/过期被后端拒绝）：回退第 1 页重试
         if (!append && p > 1 && !loadedRef.current) {
           corrected = true
@@ -205,7 +225,13 @@ export function Workbench() {
           setLoading(true)
           return
         }
-        toast.error(e instanceof Error ? e.message : String(e))
+        const msg = e instanceof Error ? e.message : String(e)
+        // 列表为空时展示内联错误 + 重试；已有数据时的失败保持 toast，不覆盖现有列表
+        if (!append && itemsRef.current.length === 0) setError(msg)
+        else {
+          if (append) setLoadMoreError(true)
+          toast.error(msg)
+        }
       } finally {
         // corrected 或已过期时加载态已交棒给下一轮拉取，不再置 loading=false，避免闪空态
         if (!corrected && seq === fetchSeqRef.current) {
@@ -216,6 +242,9 @@ export function Workbench() {
     },
     [tab, debouncedKw, goPage],
   )
+  // 供稳定回调（refreshNamespace / optimisticToggle）触发整表重载，避免依赖会随条件变化的 fetchList 引用
+  const fetchListRef = useRef(fetchList)
+  fetchListRef.current = fetchList
 
   // 统一刷新入口：整页拉取当前条件（分页/关注分页）。
   // 关注 Tab 拖拽排序是相对移动契约（firstId=被拖拽空间，secondId=落点参照项，见 handleDragEnd），
@@ -240,8 +269,14 @@ export function Workbench() {
         if (error) {
           if (error.code === 5) {
             if (itemsRef.current.some((it) => it.id === nsId)) {
-              setItems((prev) => prev.filter((it) => it.id !== nsId))
-              setCount((c) => Math.max(0, c - 1))
+              // 仍有未加载页时分页偏移会因删除前移，就地删行会让下一页跳过一条：重拉当前列表页补齐；
+              // 已全部加载则就地移除并同步计数（不丢滚动位置）
+              if (itemsRef.current.length < countRef.current) {
+                void fetchListRef.current(pageRef.current, false)
+              } else {
+                setItems((prev) => prev.filter((it) => it.id !== nsId))
+                setCount((c) => Math.max(0, c - 1))
+              }
             }
             // 空间已被删除：其名下项目弹窗一并关掉，否则残留孤儿弹窗
             //（弹窗内 TabLog/TabShell 请求持续 404；handleDeleted 卡片流程会关，WS 404 路径漏了）
@@ -374,12 +409,10 @@ export function Workbench() {
     [localRefresh],
   )
 
-  // 关注 Tab 拖拽重排（无搜索时）：乐观重排已加载卡片 + 提交相对移动（firstId=被拖拽空间，
-  // secondId=落点参照项，后端在整份顺序里重定位，未加载卡片相对顺序不受影响——部分加载下拖拽同样正确），失败回滚。
+  // 关注 Tab 拖拽重排（无搜索时）：乐观重排已加载卡片 + 提交相对移动
+  //（firstId=被拖拽空间，secondId=落点参照项，后端在整份顺序里重定位，未加载卡片相对顺序
+  // 不受影响——部分加载下拖拽同样正确），失败回滚。
   const sortable = tab === 'favorite' && !debouncedKw
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-  )
   const handleDragEnd = useCallback(
     ({ active, over }: DragEndEvent) => {
       if (!over || active.id === over.id) return
@@ -394,28 +427,35 @@ export function Workbench() {
       //（loadAllFavorites 全量时代 items.length===count 才成立，无限滚动后已失配）。
       // 后端 FavoriteSort 契约：firstId=被拖拽空间，secondId=落点位置原空间（移动前位置）。
       // items 是移动前数组：items[from] 即被拖拽项，items[to] 即落点参照项。
+      // 失败回滚：只把被拖拽项移回原位，不做整表快照替换——乐观移动与失败之间的窗口里
+      // WS ReloadProjects 的 refreshNamespace 会 in-place 合并该空间（部署状态等）、触底
+      // 追加也可能落地，整表回滚会把它们一并抹掉（对齐 optimisticToggle 只合 favorite 字段、
+      // 不整对象替换的既有约定）。若该空间已被并发删除，原位无可恢复项则保持现状。
+      const rollback = () =>
+        setItems((cur) => {
+          const idx = cur.findIndex((it) => it.id === dragged.id)
+          if (idx === -1) return cur
+          const restored = [...cur]
+          const [moved] = restored.splice(idx, 1)
+          restored.splice(Math.min(from, restored.length), 0, moved)
+          return restored
+        })
       void api
         .PUT(API.namespacesFavoriteSort, {
           body: { firstId: dragged.id, secondId: items[to].id },
         })
         .then(({ error }) => {
           if (error) {
-            // 失败回滚：只把被拖拽项移回原位，不做整表快照替换——乐观移动与失败之间的窗口里
-            // WS ReloadProjects 的 refreshNamespace 会 in-place 合并该空间（部署状态等）、触底
-            // 追加也可能落地，整表回滚会把它们一并抹掉（对齐 optimisticToggle 只合 favorite 字段、
-            // 不整对象替换的既有约定）。若该空间已被并发删除，原位无可恢复项则保持现状。
-            setItems((cur) => {
-              const idx = cur.findIndex((it) => it.id === dragged.id)
-              if (idx === -1) return cur
-              const restored = [...cur]
-              const [moved] = restored.splice(idx, 1)
-              restored.splice(Math.min(from, restored.length), 0, moved)
-              return restored
-            })
+            rollback()
             toast.error(error.message ?? String(error))
-          } else {
-            toast.success(t('workbench.sortSaved'))
+            return
           }
+          toast.success(t('workbench.sortSaved'))
+        })
+        // 网络层失败（fetch reject）不会返回 { error }，同样要回滚乐观顺序并提示，避免卡片悬浮错位
+        .catch((e: unknown) => {
+          rollback()
+          toast.error(e instanceof Error ? e.message : String(e))
         })
     },
     [items, t],
@@ -429,6 +469,13 @@ export function Workbench() {
     const timer = setTimeout(() => {
       if (keyword === debouncedKw) return
       goPage(1)
+      // 搜索条件变化先清空旧列表：新关键词请求失败时才能落错误态，不残留旧条件结果；
+      // 同步置 loading 让骨架屏接管（fetchList 在 effect 里才 setLoading，中间会闪一帧空态）
+      setItems([])
+      setHasMore(false)
+      setLoadMoreError(false)
+      setLoading(true)
+      loadedPageRef.current = 1
       setDebouncedKw(keyword)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
@@ -448,40 +495,53 @@ export function Workbench() {
   // 记录保持干净，摘哨兵回退时才不会落在「带着 ?open= 却没开弹窗」的脏 URL 上。
   useHistoryBackGuard(openProjects.length > 0, canonicalUrlRef)
 
-  // 页码/弹窗集合同步到 URL：翻页/切 Tab/搜索回第 1 页/开合弹窗用 replaceState 重写。
+  // 当前状态对应的规范查询串：内部用 replaceState 写 URL，React Router 的 location.search
+  // 不会随原生 history 变更刷新；分页 href、state 清理与 URL 同步统一以派生值为准。
+  const currentSearch = buildWorkbenchSearch(location.search, {
+    tab,
+    keyword,
+    page,
+    hydrated,
+    openIds: openProjects.map((e) => e.project.id),
+  })
+
+  // 查询条件/页码/弹窗集合同步到 URL：翻页/切 Tab/搜索/开合弹窗用 replaceState 重写。
   // 替换式无弹栈副作用，刷新后停留在当前页；「关注」Tab 无分页不写页码。
   // open 参数只在水合完成后写：挂载帧（openProjects=[]）不把 ?open= 清掉，
   // 扫描解析出的 id 在 hydrated 置位后由本 effect 一次性写回（顺带清掉已删除/越界的 id）。
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (tab === 'all' && page > 1) params.set('page', String(page))
-    else params.delete('page')
-    if (hydrated) {
-      const ids = openProjects.map((e) => e.project.id)
-      if (ids.length) params.set('open', ids.join(','))
-      else params.delete('open')
-    }
-    const qs = params.toString()
-    const url = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash
+    const qs = buildWorkbenchSearch(window.location.search, {
+      tab,
+      keyword,
+      page,
+      hydrated,
+      openIds: openProjects.map((e) => e.project.id),
+    })
+    const url = window.location.pathname + qs + window.location.hash
     canonicalUrlRef.current = url
     // state 原样带回（原先传 {}）：后退哨兵把自己的标记也放在 history.state 上，传 {}
     // 会顺手抹掉它、守卫就认不出自己的哨兵；顺带保住 react-router 存在这里的
     // {usr,key,idx}（idx 是它算 POP 位移的依据）。
     window.history.replaceState(window.history.state, '', url)
-  }, [page, tab, openProjects, hydrated])
+  }, [page, tab, keyword, openProjects, hydrated])
 
   // Tab 切换：回到第 1 页并持久化选择。
   // setLoading(true) 同步置骨架屏：否则切换帧会渲染出「新 tab + 旧空 items + loading=false」
   // 的错空态（如关注空态切全部时，在提示文字位置闪出「新建空间」按钮）。
   const changeTab = (key: TabKey) => {
     setTab(key)
-    localStorage.setItem(TABS_KEY, key)
+    try {
+      localStorage.setItem(TABS_KEY, key)
+    } catch {
+      /* 隐私模式/存储禁用：偏好不落盘，本次切换照常 */
+    }
     goPage(1)
     // 清空旧 tab 的 items：骨架屏判定是 loading && items.length===0，
     // 否则切换帧会把旧 tab 的卡片列表露在新 tab 头下（stale-while-revalidate 只该用于
     // 同数据集的后台刷新——部署成功/删除/改配置，那些场合网格必须保持挂载不换骨架）
     setItems([])
     setLoading(true)
+    loadedPageRef.current = 1
   }
 
   // 查询条件（Tab/关键词）或用户翻页 → 整体替换对应页。
@@ -492,8 +552,8 @@ export function Workbench() {
   }, [tab, page, debouncedKw, fetchList])
 
   // 「关注」Tab 无限滚动：哨兵进入视口（提前 240px 预载）且未在加载中 → 追加下一页。
-  // 追加页码由已加载条数推导（items.length / PAGE_SIZE + 1），不依赖 page 状态，
-  // 避免追加回写 page 干扰上方的替换式拉取 effect。
+  // 追加页码取 loadedPageRef.current + 1（不能用已加载条数反推：取消关注会减少 items 让页码回退），
+  // 也不依赖 page 状态，避免追加回写 page 干扰上方的替换式拉取 effect。
   useEffect(() => {
     if (tab !== 'favorite') return
     const el = sentinelRef.current
@@ -501,14 +561,14 @@ export function Workbench() {
     const obs = new IntersectionObserver(
       (entries) => {
         if (!entries[0].isIntersecting) return
-        if (loading || loadingMore || !hasMore) return
-        void fetchList(Math.floor(items.length / PAGE_SIZE) + 1, true)
+        if (loading || loadingMore || !hasMore || loadMoreError) return
+        void fetchList(loadedPageRef.current + 1, true)
       },
       { rootMargin: '240px 0px' },
     )
     obs.observe(el)
     return () => obs.disconnect()
-  }, [tab, items.length, hasMore, loading, loadingMore, fetchList])
+  }, [tab, items.length, hasMore, loading, loadingMore, loadMoreError, fetchList])
 
   // 收藏切换乐观更新：关注 Tab 上取消关注 → 直接从列表移除（成功即保持移除；
   // 失败时 NamespaceCard 用原 ns 回调回滚 → 列表已无该卡，追加回尾部恢复）。
@@ -520,8 +580,14 @@ export function Workbench() {
       const removing = tab === 'favorite' && !ns.favorite
       if (removing) {
         if (itemsRef.current.some((it) => it.id === ns.id)) {
-          setItems((prev) => prev.filter((it) => it.id !== ns.id))
-          setCount((c) => Math.max(0, c - 1))
+          // 关注 Tab 仍有未加载页时，服务端分页偏移会因删除前移：就地删行会让下一页跳过一条，
+          // 改重拉当前列表页补齐；已全部加载则就地移除并同步计数（不丢滚动位置）
+          if (itemsRef.current.length < countRef.current) {
+            void fetchListRef.current(pageRef.current, false)
+          } else {
+            setItems((prev) => prev.filter((it) => it.id !== ns.id))
+            setCount((c) => Math.max(0, c - 1))
+          }
         }
         return
       }
@@ -538,19 +604,54 @@ export function Workbench() {
     },
     [tab],
   )
-  // ctrl/cmd+k 聚焦搜索由 SearchInput 内置（与 events/repos 一致）
+  // 页内搜索由 SearchInput 注册到全局 `/` 分发器（AppLayout 统一调度），本页不另挂键盘监听。
 
   /** 打开项目详情弹窗（多开）：已开同 id 只置顶（bringToFront），否则追加。卡片行点击上报。
    *  稳定引用（useCallback []）：卡片 onOpenProject prop 需要稳定才能让 memo(NamespaceCard) 生效——
-   *  namespace 名从 itemsRef 现查、去重从 openProjectsRef 现读，不依赖会过期的闭包。 */
-  const openProject = useCallback((p: ProjectModel) => {
-    const namespaceName = itemsRef.current.find((it) => it.id === p.namespaceId)?.name ?? ''
+   *  namespace 名从 itemsRef 现查、去重从 openProjectsRef 现读，不依赖会过期的闭包。
+   *  namespaceNameOverride 供命令面板跨页跳转时显式带入（挂载首帧 items 尚未就绪）。 */
+  const openProject = useCallback((p: ProjectModel, namespaceNameOverride?: string) => {
+    const namespaceName =
+      namespaceNameOverride ??
+      itemsRef.current.find((it) => it.id === p.namespaceId)?.name ??
+      ''
     if (openProjectsRef.current.some((e) => e.project.id === p.id)) {
       setFrontBumps((b) => ({ ...b, [p.id]: (b[p.id] ?? 0) + 1 }))
       return
     }
     setOpenProjects((prev) => [...prev, { project: p, namespaceName }])
   }, [])
+
+  // 命令面板跳转（location.state）：选中项目直达弹窗；选中空间切「全部」并按名筛选。
+  // 处理完立即 replace 清掉 state，避免刷新/后退重放。
+  useEffect(() => {
+    const state = location.state as PaletteNavState | null
+    if (!state || (!state.paletteOpenProject && !state.paletteNsSearch)) return
+    if (state.paletteNsSearch) {
+      const nextKeyword = state.paletteNsSearch
+      const needRefresh = tab !== 'all' || pageRef.current !== 1 || debouncedKw !== nextKeyword
+      setTab('all')
+      try {
+        localStorage.setItem(TABS_KEY, 'all')
+      } catch {
+        /* 忽略存储失败 */
+      }
+      goPage(1)
+      setKeyword(nextKeyword)
+      setDebouncedKw(nextKeyword)
+      if (needRefresh) {
+        setItems([])
+        setLoading(true)
+      }
+    }
+    if (state.paletteOpenProject) {
+      openProject(state.paletteOpenProject.project, state.paletteOpenProject.namespaceName)
+    }
+    navigate(
+      { pathname: location.pathname, search: currentSearch },
+      { replace: true, state: null },
+    )
+  }, [location, navigate, goPage, openProject])
   const closeProject = (id: number) =>
     setOpenProjects((prev) => prev.filter((e) => e.project.id !== id))
 
@@ -559,21 +660,26 @@ export function Workbench() {
   const restoreOpenFromUrl = useCallback(async (ids: number[]) => {
     const missing = new Set(ids)
     const found: OpenEntry[] = []
-    let page = 1
-    for (;;) {
-      const { data, error } = await api.GET(API.namespaces, {
-        params: { query: { page, pageSize: PAGE_SIZE } },
-      })
-      if (error || !data) break
-      for (const ns of data.items) {
-        for (const proj of ns.projects) {
-          if (missing.delete(proj.id))
-            found.push({ project: proj, namespaceName: ns.name })
+    try {
+      let page = 1
+      for (;;) {
+        const { data, error } = await api.GET(API.namespaces, {
+          params: { query: { page, pageSize: PAGE_SIZE } },
+        })
+        if (error || !data) break
+        for (const ns of data.items) {
+          for (const proj of ns.projects) {
+            if (missing.delete(proj.id))
+              found.push({ project: proj, namespaceName: ns.name })
+          }
         }
+        if (missing.size === 0) break
+        if (page * PAGE_SIZE >= data.count) break
+        page += 1
       }
-      if (missing.size === 0) break
-      if (page * PAGE_SIZE >= data.count) break
-      page += 1
+    } catch {
+      // 网络异常：已解析到的部分照常合并，未解析的静默丢弃；不阻断页面，
+      // 且下方仍须置 hydrated，否则 ?open= 同步会永远停在第一帧
     }
     setOpenProjects((prev) => {
       const seen = new Set(prev.map((e) => e.project.id))
@@ -647,55 +753,18 @@ export function Workbench() {
     }
   }, [tab, count, totalPages, goPage])
 
-  const pageItems = buildPages(page, totalPages)
-
   return (
     <div className="flex flex-col gap-4">
-      {/* 工具栏：Tab 左 + 搜索/新建 右（旧版排布，品牌由 Header 承载） */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="border-b border-line">
-          <Tabs value={tab} onValueChange={(v) => changeTab(v as TabKey)}>
-            <TabsList variant="line">
-              <TabsTrigger value="all" className="group">
-                <Icon
-                  name="grid"
-                  className="size-4 group-data-[state=active]:fill-current group-data-[state=active]:text-primary"
-                />
-                {t('workbench.allSpaces')}
-              </TabsTrigger>
-              <TabsTrigger value="favorite" className="group">
-                <Icon
-                  name="star"
-                  className="size-4 group-data-[state=active]:fill-current group-data-[state=active]:text-primary"
-                />
-                {t('workbench.favorites')}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
-          <SearchInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder={t('workbench.searchPlaceholder')}
-            className="w-full max-w-xs"
-          />
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            title={t('workbench.refresh')}
-            aria-label={t('workbench.refresh')}
-          >
-            {refreshing ? <Icon name="loader" className="size-4 animate-spin" /> : <Icon name="refresh-cw" className="size-4" />}
-          </Button>
-          <Button variant="default" onClick={() => setAddOpen(true)}>
-            <Icon name="plus" className="size-4" />
-            {t('workbench.addNamespaceShort')}
-          </Button>
-        </div>
-      </div>
+      {/* 工具栏：拆为 WorkbenchToolbar（受控展示组件） */}
+      <WorkbenchToolbar
+        tab={tab}
+        onTabChange={changeTab}
+        keyword={keyword}
+        onKeywordChange={setKeyword}
+        refreshing={refreshing}
+        onRefresh={handleRefresh}
+        onAdd={() => setAddOpen(true)}
+      />
 
       {/* 列表：骨架屏只在无数据时换出。已有 items 的变更（部署成功 onChanged/删除项目/改配置/WS）
           走 refreshNamespace 原地替换该空间——保持网格挂载，不整页重拉（关注 Tab 折叠回第 1 页、
@@ -704,6 +773,17 @@ export function Workbench() {
         <div role="status" aria-busy="true">
           <SkeletonGrid count={9} />
         </div>
+      ) : error && items.length === 0 ? (
+        <Empty
+          icon="alert"
+          text={error}
+          action={
+            <Button variant="outline" size="sm" onClick={() => void fetchList(page, false)}>
+              <Icon name="refresh" className="size-3.5" />
+              {t('common.retry')}
+            </Button>
+          }
+        />
       ) : items.length === 0 ? (
         <Empty
           icon="namespace"
@@ -730,156 +810,50 @@ export function Workbench() {
             )
           }
         />
-      ) : sortable ? (
-        // 关注 Tab 无搜索：分页列表包进 DndContext 支持拖拽重排（相对移动契约，见 handleDragEnd）
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext
-            items={items.map((ns) => String(ns.id))}
-            strategy={rectSortingStrategy}
-          >
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {items.map((ns, index) => (
-                <SortableNamespaceCard
-                  key={ns.id}
-                  id={String(ns.id)}
-                  index={index}
-                  replayKey={listRev}
-                  ns={ns}
-                  loading={reloadingNsIds?.includes(ns.id) ?? false}
-                  onToggleFavorite={optimisticToggle}
-                  onOpenProject={openProject}
-                  onDeleted={handleDeleted}
-                  onChanged={localRefresh}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        </DndContext>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {items.map((ns, index) => (
-            <ListEnter
-              key={ns.id}
-              delay={(index % PAGE_SIZE) * LIST_ENTER_STAGGER_MS}
-              replayKey={listRev}
-            >
-              <MemoizedNamespaceCard
-                ns={ns}
-                loading={reloadingNsIds?.includes(ns.id) ?? false}
-                onToggleFavorite={optimisticToggle}
-                onOpenProject={openProject}
-                // 删除命名空间 → 关闭该空间下已打开的详情弹窗（原卡片卸载自带的行为，提升后显式接管）
-                onDeleted={handleDeleted}
-                onChanged={localRefresh}
-              />
-            </ListEnter>
-          ))}
-        </div>
+        <WorkbenchGrid
+          items={items}
+          sortable={sortable}
+          replayKey={listRev}
+          reloadingNsIds={reloadingNsIds}
+          onDragEnd={handleDragEnd}
+          onToggleFavorite={optimisticToggle}
+          onOpenProject={openProject}
+          onDeleted={handleDeleted}
+          onChanged={localRefresh}
+        />
       )}
 
       {/* 关注 Tab 无限滚动哨兵：滚到底部即追加下一页（未加载完时才渲染） */}
       {tab === 'favorite' && items.length > 0 && hasMore && (
         <div ref={sentinelRef} className="flex h-10 items-center justify-center">
-          {loadingMore && <Icon name="loader" className="size-4 animate-spin text-faint" />}
+          {loadingMore ? (
+            <Icon name="loader" className="size-4 animate-spin text-faint" />
+          ) : loadMoreError ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void fetchList(loadedPageRef.current + 1, true)}
+            >
+              <Icon name="refresh" className="size-3.5" />
+              {t('common.retry')}
+            </Button>
+          ) : null}
         </div>
       )}
 
-      {/* 分页 / 结果数：有数据时恒显数量反馈；「全部」多页出分页控件，「关注」只显数量。
-          关注 Tab 可排序时把底栏固定在视口底部（sticky）：滚动长列表，「拖拽提示 + 共 N 个空间」
-          始终可见。负边距撑满内容区宽度（抵消 main 的水平 padding），玻璃底避免卡片透穿。 */}
-      {!loading && items.length > 0 && (
-        <div
-          className={cn(
-            'flex items-center justify-end gap-2',
-            sortable &&
-              'sticky bottom-0 z-20 -mx-4 border-t border-line/60 bg-bg/85 px-4 py-2.5 backdrop-blur-md sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10',
-          )}
-        >
-          {tab === 'all' && count > PAGE_SIZE && (
-            <>
-              {/* 键盘翻页提示：⌘/Ctrl + ←/→ 仅在全部空间页生效（mac 显 ⌘，win/linux 显 Ctrl；移动端无实体键盘隐藏） */}
-              <span className="hidden items-center gap-1.5 text-[11px] text-faint sm:flex">
-                <kbd className="flex h-5 items-center gap-0.5 whitespace-nowrap rounded border border-line bg-raised px-1 font-mono text-[10px] leading-none text-mute">
-                  {isMac ? <span className="font-sans text-[11px]">⌘</span> : <span>Ctrl</span>}←
-                </kbd>
-                <kbd className="flex h-5 items-center gap-0.5 whitespace-nowrap rounded border border-line bg-raised px-1 font-mono text-[10px] leading-none text-mute">
-                  {isMac ? <span className="font-sans text-[11px]">⌘</span> : <span>Ctrl</span>}→
-                </kbd>
-                {t('workbench.pageTurnTip')}
-              </span>
-              {/* m-0 覆盖 Pagination 基类 mx-auto：否则在 justify-end 行里 nav 会居中、
-                  把左侧键盘提示顶到页面最左，无法紧贴分页 */}
-              <Pagination className="w-fit m-0">
-              <PaginationContent>
-                <PaginationItem>
-                  {/* 用 PaginationLink 而非 PaginationPrevious/Next：shadcn 那两个硬编码
-                      英文 "Previous/Next" 文案，双语应用需自行本地化（aria-label + href 语义） */}
-                  <PaginationLink
-                    href={page > 1 ? `?page=${page - 1}` : undefined}
-                    aria-label={t('common.previousPage')}
-                    aria-disabled={page <= 1 || undefined}
-                    className={cn(page <= 1 && 'pointer-events-none opacity-50')}
-                    onClick={(e) => {
-                      e.preventDefault()
-                      if (page > 1) goPage(page - 1)
-                    }}
-                  >
-                    <Icon name="chevron-left" className="size-4" />
-                  </PaginationLink>
-                </PaginationItem>
-                {pageItems.map((item, i) =>
-                  item === '...' ? (
-                    <PaginationEllipsis key={`ellipsis-${i}`} />
-                  ) : (
-                    <PaginationItem key={item}>
-                      <PaginationLink
-                        href={`?page=${item}`}
-                        isActive={item === page}
-                        onClick={(e) => {
-                          e.preventDefault()
-                          goPage(item)
-                        }}
-                      >
-                        {item}
-                      </PaginationLink>
-                    </PaginationItem>
-                  ),
-                )}
-                <PaginationItem>
-                  <PaginationLink
-                    href={page < totalPages ? `?page=${page + 1}` : undefined}
-                    aria-label={t('common.nextPage')}
-                    aria-disabled={page >= totalPages || undefined}
-                    className={cn(page >= totalPages && 'pointer-events-none opacity-50')}
-                    onClick={(e) => {
-                      e.preventDefault()
-                      if (page < totalPages) goPage(page + 1)
-                    }}
-                  >
-                    <Icon name="chevron-right" className="size-4" />
-                  </PaginationLink>
-                </PaginationItem>
-              </PaginationContent>
-              </Pagination>
-            </>
-          )}
-          {/* 关注 Tab 无搜索时展示拖拽排序提示（有可排序卡片才提示） */}
-          {sortable && items.length > 0 && (
-            <span className="hidden items-center gap-1 font-mono text-[11px] text-faint sm:flex">
-              <Icon name="grip-vertical" className="size-3" />
-              {t('workbench.dragSortTip')}
-            </span>
-          )}
-          <span className="font-mono text-[11px] text-faint">
-            {tab === 'all' && count > PAGE_SIZE
-              ? t('workbench.pagination', { count, totalPages })
-              : t('workbench.searchResultCount', { count })}
-          </span>
-        </div>
+      {/* 分页 / 结果数底栏：拆为 WorkbenchFooter（itemsCount=0 时自身返回 null） */}
+      {!loading && (
+        <WorkbenchFooter
+          tab={tab}
+          page={page}
+          totalPages={totalPages}
+          count={count}
+          onPage={goPage}
+          sortable={sortable}
+          itemsCount={items.length}
+          search={currentSearch}
+        />
       )}
 
       <AddNamespaceModal
@@ -910,147 +884,6 @@ export function Workbench() {
           />
         ))}
       </Suspense>
-    </div>
-  )
-}
-
-/** 列表项入场错峰步长：每张卡片在上张开始后 120ms 再进入（0.45s 动画 → 肉眼可分辨的逐个进入级联）。
- *  延迟按「批内相对位置」(index % PAGE_SIZE) 计算：无限下拉追加的每批新卡片从 0 重新级联，
- *  否则第 2 页起全部卡片同取 1200ms 延迟 → fill-mode:both 下前 1.2s 全不可见，级联丢失（2026-08-22 修）。 */
-const LIST_ENTER_STAGGER_MS = 120
-
-/**
- * 列表项进入动画容器：挂载时播 animate-list-in（淡入上浮 + delay 错峰），播完即摘掉类——
- * fill-mode:both 会让动画"永久存活"，浏览器每帧都重算这 6 个元素的样式/布局（拖拽时的
- * StyleAndLayout 风暴）。replayKey 变化（主页手动刷新完成）时把已摘的类回加，浏览器重启
- * 动画；不重挂卡片子树，NamespaceCard 内部展开等状态原样保留。
- */
-function ListEnter({
-  delay,
-  replayKey,
-  className,
-  style,
-  children,
-}: {
-  delay: number
-  replayKey: number
-  className?: string
-  style?: CSSProperties
-  children: ReactNode
-}) {
-  const [entered, setEntered] = useState(false)
-  // 仅当 replayKey 变化且动画已播完（entered=true、类已摘）时回加类触发重启。
-  // 省略 entered 依赖是有意的：放进依赖会在 onAnimationEnd 置 true 后立刻回加类 → 无限重播。
-  useEffect(() => {
-    if (entered) setEntered(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [replayKey])
-  return (
-    <div
-      className={cn(className, !entered && 'animate-list-in')}
-      style={{ animationDelay: `${delay}ms`, ...style }}
-      onAnimationEnd={() => setEntered(true)}
-    >
-      {children}
-    </div>
-  )
-}
-
-/**
- * 可拖拽排序的关注卡片（仅关注 Tab 无搜索时启用）：useSortable 包一层 NamespaceCard，
- * 顶部图标簇左端注入拖拽手柄。拖拽中整卡轻微抬升（z + 半透明），其余样式透传。
- */
-function SortableNamespaceCard({
-  id,
-  index,
-  replayKey,
-  ns,
-  loading,
-  onToggleFavorite,
-  onOpenProject,
-  onDeleted,
-  onChanged,
-}: {
-  id: string
-  index: number
-  replayKey: number
-  ns: NamespaceModel
-  loading: boolean
-  onToggleFavorite: (ns: NamespaceModel) => void
-  onOpenProject: (p: ProjectModel) => void
-  onDeleted: (nsId: number) => void
-  onChanged: (nsId: number) => void
-}) {
-  const { t } = useTranslation()
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id,
-    // 让位动画 200ms→150ms：拖拽过程中列表跟手更紧，降低“橡皮筋”滞后感
-    transition: { duration: 150, easing: 'ease' },
-  })
-
-  // 手柄引用稳定（dnd-kit 的 useNodeRef 用 useCallback 包了），useMemo 后拖拽过程
-  // 该节点引用不变 → 下游 memo(NamespaceCard) 能跳过重渲染，拖拽只动外层廉价节点。
-  // 悬停显示：默认 opacity-0 只隐不缩，保留 24px 占位 → 悬停时关注星不跳位；
-  // 卡片根节点带无名 group，group-hover 即「鼠标移入整卡」（同 NamespaceCard 描述铅笔的写法）。
-  // focus-visible 兜键盘可达；pointer-coarse 兜触屏——触屏无 hover，不常显手柄就没法拖。
-  const dragHandle = useMemo(
-    () => (
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        ref={setActivatorNodeRef}
-        {...attributes}
-        {...listeners}
-        aria-label={t('workbench.dragSort')}
-        title={t('workbench.dragSort')}
-        className="cursor-grab text-faint opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:text-primary active:cursor-grabbing"
-      >
-        <Icon name="grip-vertical" className="size-4" />
-      </Button>
-    ),
-    [t, attributes, listeners, setActivatorNodeRef],
-  )
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-      }}
-      className={cn('will-change-transform', isDragging && 'relative z-10')}
-    >
-      <ListEnter
-        delay={(index % PAGE_SIZE) * LIST_ENTER_STAGGER_MS}
-        replayKey={replayKey}
-        className={cn(
-          'h-full',
-          // 拖拽高亮用细 ring（2px 无模糊，GPU 合成便宜）；不要大 blur 阴影——每帧重绘是真机卡顿源
-          isDragging && 'rounded-xl ring-2 ring-primary/50',
-        )}
-        style={{
-          // 拖拽抬起：scale 是独立 CSS 属性，不与 dnd-kit 的 inline transform 冲突
-          scale: isDragging ? '1.03' : undefined,
-        }}
-      >
-        <MemoizedNamespaceCard
-        ns={ns}
-        loading={loading}
-        onToggleFavorite={onToggleFavorite}
-        onOpenProject={onOpenProject}
-        onDeleted={onDeleted}
-        onChanged={onChanged}
-        dragHandle={dragHandle}
-        />
-      </ListEnter>
     </div>
   )
 }

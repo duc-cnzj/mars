@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/lib/toast'
 import type { components } from '@/api/schema'
 import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { Icon } from '@/components/Icons'
+import { TruncatedText } from '@/components/TruncatedText'
 import { Tag, type Tone } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
 import { Switch } from '@/components/ui/shadcn/switch'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/shadcn/tooltip'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/shadcn/dialog'
 import { getHibernateWindows } from '@/api/hibernateWindowsCache'
 import { hibernateWindowLabel, replicaFieldLabels } from '@/features/projects/hibernate'
@@ -41,16 +48,40 @@ const STATUS_KEY: Record<
   StatusUnknown: 'project.statusUnknown',
 }
 
-/** commit 短 sha：列表行只留前 7 位，完整 sha 放 title 悬浮可见 */
+/** commit 短 sha：列表行只留前 7 位，完整 sha 走统一 Tooltip 悬浮可见 */
 const shortSha = (sha?: string) => (sha ? sha.slice(0, 7) : '')
 
-/** 行内 meta 项：淡色标签 + 主体值（值默认 ink，mono 走等宽栈便于比对 sha/分支/镜像） */
-function Meta({ label, children, mono, title }: { label: string; children: ReactNode; mono?: boolean; title?: string }) {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1" title={title}>
+/** 行内 meta 项：淡色标签 + 主体值（值默认 ink，mono 走等宽栈便于比对 sha/分支/镜像）；tip 走统一 Tooltip */
+function Meta({
+  label,
+  children,
+  mono,
+  tip,
+}: {
+  label: string
+  children: ReactNode
+  mono?: boolean
+  tip?: string
+}) {
+  const body = (
+    <span className="inline-flex min-w-0 items-center gap-1">
       <span className="shrink-0 text-faint">{label}</span>
       <span className={`truncate ${mono ? 'font-mono text-ink' : 'text-ink'}`}>{children}</span>
     </span>
+  )
+  if (!tip) return body
+  return (
+    <TooltipProvider delayDuration={100}>
+      <Tooltip>
+        <TooltipTrigger asChild>{body}</TooltipTrigger>
+        <TooltipContent
+          side="top"
+          className="max-w-[min(360px,80vw)] break-words whitespace-pre-wrap"
+        >
+          {tip}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
@@ -91,25 +122,34 @@ export function RepoProjectsDialog({
   const [togglingId, setTogglingId] = useState(0)
 
   const repoId = repo?.id ?? 0
+  /** 列表请求序号：快速切换仓库/重开弹窗时丢弃旧仓库的晚到响应 */
+  const loadSeqRef = useRef(0)
+  /** 仓库详情/时间窗请求序号：同 loadSeqRef，防止旧仓库元信息覆盖新弹窗 */
+  const metaSeqRef = useRef(0)
 
   const load = useCallback(
     async (p: number, append = false) => {
       if (repoId <= 0) return
+      const seq = ++loadSeqRef.current
       if (append) setLoadingMore(true)
       else setLoading(true)
       try {
         const { data, error } = await api.GET(API.projects, {
           params: { query: { repoId, page: p, pageSize: PAGE_SIZE } },
         })
+        if (seq !== loadSeqRef.current) return
         if (error) throw new Error(error.message ?? String(error))
         if (!data) return
         setItems((prev) => (append ? [...prev, ...data.items] : data.items))
         setCount(data.count)
       } catch (e) {
+        if (seq !== loadSeqRef.current) return
         toast.error(e instanceof Error ? e.message : String(e))
       } finally {
-        setLoading(false)
-        setLoadingMore(false)
+        if (seq === loadSeqRef.current) {
+          setLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
     [repoId],
@@ -118,6 +158,7 @@ export function RepoProjectsDialog({
   // 打开（或切换仓库）时重置并加载：项目列表第 1 页 + 仓库详情（休眠能力位）
   useEffect(() => {
     if (!open || repoId <= 0) return
+    const metaSeq = ++metaSeqRef.current
     setItems([])
     setCount(0)
     setPage(1)
@@ -130,14 +171,21 @@ export function RepoProjectsDialog({
     api
       .GET(API.reposDetail, { params: { path: { id: repoId } } })
       .then(({ data }) => {
+        if (metaSeq !== metaSeqRef.current) return
         const cfg = data?.item?.marsConfig
         setCapable(cfg?.hibernate?.enabled ?? false)
         setHb(cfg?.hibernate ?? null)
         setElements(cfg?.elements ?? [])
       })
-      .catch(() => setCapable(false))
+      .catch(() => {
+        if (metaSeq !== metaSeqRef.current) return
+        setCapable(false)
+      })
     // 全局时间窗：把仓库声明的 window_names 映射成「窗名 (时段)」；缓存模块去重，不额外打请求风暴
-    void getHibernateWindows().then(setWindows)
+    void getHibernateWindows().then((windows) => {
+      if (metaSeq !== metaSeqRef.current) return
+      setWindows(windows)
+    })
   }, [open, repoId, load])
 
   // 切换项目级休眠开关：乐观更新，失败回滚并提示（语义对齐 TabEdit.toggleHibernate）。
@@ -222,7 +270,10 @@ export function RepoProjectsDialog({
                       <Tag tone={STATUS_TONE[p.deployStatus] ?? 'mute'} dot={false}>
                         {t(STATUS_KEY[p.deployStatus] ?? 'project.statusUnknown')}
                       </Tag>
-                      <span className="truncate text-[13px] font-medium text-ink">{p.name}</span>
+                      <TruncatedText
+                        text={p.name}
+                        className="min-w-0 text-[13px] font-medium text-ink"
+                      />
                       {p.hibernateEnabled && (
                         <Tag tone={p.hibernateState === 'sleeping' ? 'warn' : 'ok'} dot={false}>
                           {p.hibernateState === 'sleeping'
@@ -240,7 +291,7 @@ export function RepoProjectsDialog({
                       </span>
                       {p.gitBranch && <Meta label={t('project.branch')} mono>{p.gitBranch}</Meta>}
                       {p.gitCommit && (
-                        <Meta label={t('project.commit')} mono title={p.gitCommit}>
+                        <Meta label={t('project.commit')} mono tip={p.gitCommit}>
                           {shortSha(p.gitCommit)}
                         </Meta>
                       )}
@@ -250,11 +301,17 @@ export function RepoProjectsDialog({
                     {(p.gitCommitTitle || p.gitCommitAuthor || p.gitCommitDate) && (
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-faint">
                         {p.gitCommitTitle && (
-                          <span className="min-w-0 truncate" title={p.gitCommitTitle}>
-                            {p.gitCommitAuthor
-                              ? t('repos.projectsCommitBy', { title: p.gitCommitTitle, author: p.gitCommitAuthor })
-                              : p.gitCommitTitle}
-                          </span>
+                          <TruncatedText
+                            text={
+                              p.gitCommitAuthor
+                                ? t('repos.projectsCommitBy', {
+                                    title: p.gitCommitTitle,
+                                    author: p.gitCommitAuthor,
+                                  })
+                                : p.gitCommitTitle
+                            }
+                            className="min-w-0 text-faint"
+                          />
                         )}
                         {!p.gitCommitTitle && p.gitCommitAuthor && <span>{p.gitCommitAuthor}</span>}
                         {p.gitCommitDate && <span>{p.gitCommitDate}</span>}
@@ -263,7 +320,7 @@ export function RepoProjectsDialog({
                     {/* 行 4：镜像 · 部署时间 · 最近更新/更新人——「跑的是什么、什么时候动的、谁动的」 */}
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
                       {(p.dockerImage?.length ?? 0) > 0 && (
-                        <Meta label={t('repos.projectsImage')} mono title={p.dockerImage.join('\n')}>
+                        <Meta label={t('repos.projectsImage')} mono tip={p.dockerImage.join('\n')}>
                           {p.dockerImage[0]}
                           {p.dockerImage.length > 1 ? `  +${p.dockerImage.length - 1}` : ''}
                         </Meta>

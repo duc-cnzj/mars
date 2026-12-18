@@ -45,13 +45,10 @@ export function BottomTabButton({
   active,
   onClick,
   children,
-  title,
 }: {
   active: boolean
   onClick: () => void
   children: ReactNode
-  /** 完整标题（长文本 tab 的 tooltip） */
-  title?: string
 }) {
   return (
     <button
@@ -59,7 +56,6 @@ export function BottomTabButton({
       role="tab"
       aria-selected={active}
       tabIndex={active ? 0 : -1}
-      title={title}
       onClick={onClick}
       className={cn(
         'flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-colors',

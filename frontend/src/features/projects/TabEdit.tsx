@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/lib/toast'
 import type { components } from '@/api/schema'
@@ -9,6 +9,7 @@ import { nextZIndex } from '@/lib/zIndex'
 import { Icon } from '@/components/Icons'
 import { CodeEditor, FILE_TYPES } from '@/components/CodeEditor'
 import { DiffViewer } from '@/components/DiffViewer'
+import { TruncatedText } from '@/components/TruncatedText'
 import { useConfetti } from '@/hooks/useConfetti'
 import { Button } from '@/components/ui/shadcn/button'
 import { Switch } from '@/components/ui/shadcn/switch'
@@ -87,6 +88,9 @@ export function TabEdit({
   const [loadingRepo, setLoadingRepo] = useState(false)
   const [loadingBranch, setLoadingBranch] = useState(false)
   const [loadingCommit, setLoadingCommit] = useState(false)
+  // 分支/commit 选项请求序号：只接受最后一次请求的响应，防止快速切换分支时旧列表回填覆盖新选项
+  const branchReqSeqRef = useRef(0)
+  const commitReqSeqRef = useRef(0)
   // 部署日志占位开关：部署中/后展示日志（替换表单），对齐旧版「查看/隐藏日志」切换
   const [showLog, setShowLog] = useState(false)
   // 刷新按钮进行中：禁用按钮 + 转圈，避免重复点击
@@ -141,6 +145,9 @@ export function TabEdit({
         setHibernateReplicaPaths(mc.hibernate?.replicaPaths ?? [])
         setHasHibernate(Boolean(mc.hibernate?.enabled))
         setRepoWindowNames(mc.hibernate?.windowNames ?? [])
+      })
+      .catch(() => {
+        /* 仓库配置拉取失败保留初始空配置，loading 由 finally 复位 */
       })
       .finally(() => {
         if (alive) setLoadingRepo(false)
@@ -238,42 +245,72 @@ export function TabEdit({
   // 点开时的刷新不置 loading —— 骨架会把打开的下拉换掉导致闪关，故静默更新选项
   const fetchBranchOptions = useCallback(() => {
     if (!needGit || gitProjectId <= 0) return Promise.resolve()
+    const seq = ++branchReqSeqRef.current
     return api
       .GET(API.gitBranchOptions, {
         params: { path: { gitProjectId }, query: { repoId: detail.repoId } },
       })
       .then(({ data, error }) => {
+        if (seq !== branchReqSeqRef.current) return
         if (!error && data) setBranchOptions(data.items)
       })
       .catch(() => {})
   }, [needGit, gitProjectId, detail.repoId])
 
   useEffect(() => {
-    if (!needGit || gitProjectId <= 0) return
+    if (!needGit || gitProjectId <= 0) {
+      branchReqSeqRef.current++
+      setLoadingBranch(false)
+      return
+    }
+    let alive = true
     setLoadingBranch(true)
-    void fetchBranchOptions().finally(() => setLoadingBranch(false))
+    void fetchBranchOptions().finally(() => {
+      if (alive) setLoadingBranch(false)
+    })
+    return () => {
+      alive = false
+    }
   }, [fetchBranchOptions])
 
   // commit 选项拉取：挂载/换分支时初次拉（清空旧 commit 选项 + loading 骨架）；
   // 每次点开 commit 下拉再拉一次最新（静默刷新，不清空，避免下拉打开中闪空）
   const fetchCommitOptions = useCallback(() => {
     if (!needGit || gitProjectId <= 0 || !branch) return Promise.resolve()
+    const seq = ++commitReqSeqRef.current
     return api
       .GET(API.gitCommitOptions, {
         params: { path: { gitProjectId, branch } },
       })
       .then(({ data, error }) => {
+        if (seq !== commitReqSeqRef.current) return
         if (!error && data) setCommitOptions(data.items)
       })
       .catch(() => {})
   }, [needGit, gitProjectId, branch])
 
   useEffect(() => {
-    if (!needGit || gitProjectId <= 0) return
+    if (!needGit || gitProjectId <= 0) {
+      commitReqSeqRef.current++
+      setCommitOptions([])
+      setLoadingCommit(false)
+      return
+    }
     setCommitOptions([])
-    if (!branch) return
+    if (!branch) {
+      // 无分支时作废在途 commit 请求，避免旧分支的结果回填
+      commitReqSeqRef.current++
+      setLoadingCommit(false)
+      return
+    }
+    let alive = true
     setLoadingCommit(true)
-    void fetchCommitOptions().finally(() => setLoadingCommit(false))
+    void fetchCommitOptions().finally(() => {
+      if (alive) setLoadingCommit(false)
+    })
+    return () => {
+      alive = false
+    }
   }, [fetchCommitOptions, branch])
 
   const branchOpts = useMemo(
@@ -637,11 +674,12 @@ export function TabEdit({
                     // 恰为 'config'，无前缀时该 tab 与配置文件 tab 值相同、面板判定也会双显）
                     active={bottomTab === `t:${element.path}`}
                     onClick={() => setBottomTab(`t:${element.path}`)}
-                    title={element.description || element.path}
                   >
-                    <span className="block max-w-[200px] truncate">
-                      {element.description || element.path}
-                    </span>
+                    <TruncatedText
+                      text={element.description || element.path}
+                      className="block max-w-[200px]"
+                      tipZ="auto"
+                    />
                   </BottomTabButton>
                 ))}
               </div>

@@ -5,6 +5,7 @@ import { useOverlayZ } from '@/hooks/useOverlayZ'
 import { getToken } from '@/api/token'
 import { containerStreamLogsUrl } from '@/api/endpoints'
 import { Icon } from '@/components/Icons'
+import { TruncatedText } from '@/components/TruncatedText'
 import { Input } from '@/components/ui/shadcn/input'
 import {
   Dialog,
@@ -188,7 +189,7 @@ export function ContainerLogModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 pr-8 text-[15px]">
             <Icon name="logs" className="text-[14px] text-primary" />
-            <span className="font-mono">{title}</span>
+            <TruncatedText text={title} className="min-w-0 flex-1 font-mono" tipZ={z + 1} />
           </DialogTitle>
         </DialogHeader>
 

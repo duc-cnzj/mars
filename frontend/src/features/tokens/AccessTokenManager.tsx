@@ -9,6 +9,8 @@ import type { components } from '@/api/schema'
 import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { Icon } from '@/components/Icons'
+import { ActiveFilterBar } from '@/components/ActiveFilterBar'
+import { ListSentinel } from '@/components/ListSentinel'
 import { SearchInput } from '@/components/SearchInput'
 import { Empty, SkeletonList, Tag } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
@@ -114,9 +116,16 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
   const [page, setPage] = useState(1)
   const [initialLoading, setInitialLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
+  // 触底追加失败标记：失败后哨兵不再自动重试（否则 loadingMore 翻转重建 observer 会立刻再次触发，形成死循环），
+  // 改为哨兵位展示「重试」按钮由用户显式恢复
+  const [loadMoreError, setLoadMoreError] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  // 首屏/整页加载失败原因：无数据时展示错误态 + 重试，不再伪装成「暂无数据」
+  const [error, setError] = useState('')
   const sentinelRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const itemsRef = useRef<TokenModel[]>([])
+  itemsRef.current = items
   const busyRef = useRef(false)
   const refreshingRef = useRef(false)
   // 按创建人/邮箱搜索（后台视图 admin 可查全平台令牌，个人视图仅本人；搜索走服务端 query）
@@ -135,6 +144,8 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
   /** 最新过滤条件快照（渲染期同步）：fetchList 落地时校验响应是否仍属当前条件，
    *  丢弃「旧条件追加页晚到」的跨条件污染（对齐 NamespaceManager filterKeyRef） */
   const filterKeyRef = useRef('')
+  /** 请求序号：每次拉取自增，晚到的旧响应（同条件并发请求/刷新竞态）按序号丢弃 */
+  const reqIdRef = useRef(0)
   const hasMore = items.length < count
 
   // 创建/续租弹窗
@@ -163,9 +174,13 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
 
   const fetchList = useCallback(
     async (p: number, append = false) => {
+      const id = ++reqIdRef.current
       busyRef.current = true
       if (append) setLoadingMore(true)
-      else setInitialLoading(true)
+      else {
+        setInitialLoading(true)
+        setLoadMoreError(false)
+      }
       try {
         const { data, error } = await api.GET(API.accessTokens, {
           params: {
@@ -184,17 +199,29 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
         })
         if (error) throw new Error(error.message ?? String(error))
         if (!data) return
-        // 过期响应（搜索/「我创建的」/状态已切换、此响应属于旧条件）：丢弃不落地——触底加载的追加页
-        // 晚到时不能把旧条件的下一页 append 进新条件结果，否则跨条件污染持续到下次取数
-        if (filterKeyRef.current !== filterKey) return
+        // 过期响应（条件已变，或同条件下已有更新请求）：丢弃不落地——触底加载的追加页
+        // 晚到时不能把旧条件的下一页 append 进新条件结果，否则跨条件污染持续到下次取数；
+        // 同条件并发（首屏/刷新/翻页交错、条件 A→B→A 回环）也不能让旧响应覆盖新结果
+        if (id !== reqIdRef.current || filterKeyRef.current !== filterKey) return
         setItems((prev) => (append ? [...prev, ...data.items] : data.items))
         setCount(data.count)
+        setLoadMoreError(false)
+        if (!append) setError('')
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e))
+        // 过期条件/过期序号的失败不落地：新请求接管 loading 与错误态
+        if (id !== reqIdRef.current || filterKeyRef.current !== filterKey) return
+        const msg = e instanceof Error ? e.message : String(e)
+        if (!append && itemsRef.current.length === 0) setError(msg)
+        else {
+          if (append) setLoadMoreError(true)
+          toast.error(msg)
+        }
       } finally {
-        busyRef.current = false
-        setInitialLoading(false)
-        setLoadingMore(false)
+        if (id === reqIdRef.current && filterKeyRef.current === filterKey) {
+          busyRef.current = false
+          setInitialLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
     [debouncedSearch, mineOnly, statusFilter, adminMode],
@@ -216,6 +243,16 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
   // 搜索条件变化 → 回到顶部 + 重置第 1 页（由 page 变化驱动下面的 fetch）
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 })
+    // 条件已变：作废在途请求（序号自增后旧响应落不进 setItems）
+    reqIdRef.current++
+    // 条件变化先清空旧列表：新条件请求失败时才能落错误态，不会把旧条件结果挂在新筛选下；
+    // count 同步归零，否则 hasMore=0<旧count 恒真，哨兵会在错误态下继续触发翻页请求；
+    // 同步置 initialLoading 让骨架屏接管（旧页码非 1 时本 commit 的 fetch effect 会跳过，
+    // fetchList 要等下一次 commit 才 setInitialLoading，中间会闪一帧空态）
+    setItems([])
+    setCount(0)
+    setLoadMoreError(false)
+    setInitialLoading(true)
     setPage(1)
   }, [filterKey])
 
@@ -230,7 +267,10 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
     lastFilterKeyRef.current = filterKey
     lastPageRef.current = page
     void fetchList(page, page > 1)
-  }, [page, filterKey, fetchList])
+    // refreshing 入依赖：刷新进行中条件变更会被上面的 refreshingRef 守卫跳过，
+    // 刷新结束（setRefreshing(false)）时必须重跑 effect 补拉新条件第 1 页，
+    // 否则列表停在条件变更时清空的空态（骨架屏常驻）。对齐 Events/Repos 同款。
+  }, [page, filterKey, fetchList, refreshing])
 
   // 触底加载：sentinel 进入列表容器视口（提前 300px）且非忙碌/非刷新时翻下一页
   useEffect(() => {
@@ -239,7 +279,7 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
     if (!el || !root) return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !busyRef.current && !refreshing) {
+        if (entries[0].isIntersecting && hasMore && !loadMoreError && !busyRef.current && !refreshing) {
           setPage((p) => p + 1)
         }
       },
@@ -247,7 +287,7 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasMore, initialLoading, loadingMore, refreshing])
+  }, [hasMore, loadMoreError, initialLoading, loadingMore, refreshing])
 
   const refresh = async () => {
     if (refreshingRef.current) return
@@ -269,13 +309,27 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
     setRefreshing(false)
   }
 
+  /**
+   * 当前筛选下删除一行：全部页已加载完时就地移除并同步计数（保滚动位置）；
+   * 仍有未加载页时服务端分页偏移会因删除前移，就地删行会让下一页跳过一条，改走整表刷新。
+   */
+  const removeRow = (token: string) => {
+    if (itemsRef.current.length < count) {
+      void refresh()
+      return
+    }
+    setItems((prev) => prev.filter((it) => it.token !== token))
+    setCount((c) => Math.max(0, c - 1))
+  }
+
   const copy = async (token: string) => {
     const ok = await copyText(token)
     if (ok) toast.success(t('tokens.copySuccess'))
-    else toast.error(t('common.retry'))
+    else toast.error(t('common.copyFailed'))
   }
 
-  /** 撤销令牌：受控弹窗，DELETE 成功才关闭；失败保持打开（toast 报错）供重试，杜绝「还没撤销成功弹窗先消失」 */
+  /** 撤销令牌：受控弹窗，DELETE 成功才关闭；失败保持打开（toast 报错）供重试，杜绝「还没撤销成功弹窗先消失」。
+   *  成功后就地更新行而非整表 refresh——整表重拉会折叠回第 1 页并丢滚动位置。 */
   const revoke = async () => {
     if (!revokeTarget || revoking) return
     setRevoking(true)
@@ -285,8 +339,16 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
       })
       if (error) throw new Error(error.message ?? String(error))
       toast.success(t('tokens.revokeSuccess', { name: revokeTarget.usage || revokeTarget.token }))
+      const revokedToken = revokeTarget.token
       setRevokeTarget(null)
-      void refresh()
+      if (statusFilter === 'valid') {
+        // 当前只看有效令牌：撤销后不再命中筛选（已过期/已撤销行本就不渲染操作按钮）
+        removeRow(revokedToken)
+      } else {
+        setItems((prev) =>
+          prev.map((it) => (it.token === revokedToken ? { ...it, isDeleted: true } : it)),
+        )
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
@@ -331,16 +393,31 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
         })
         if (error) throw new Error(error.message ?? String(error))
         toast.success(t('tokens.createSuccess'))
-      } else {
-        const { error } = await api.PUT(API.accessTokenDetail, {
-          body: { token: currToken, expireSeconds },
-          params: { path: { token: currToken } },
-        })
-        if (error) throw new Error(error.message ?? String(error))
-        toast.success(t('tokens.renewSuccess'))
+        setModalOpen(false)
+        void refresh()
+        return
       }
+      const { data, error } = await api.PUT(API.accessTokenDetail, {
+        body: { token: currToken, expireSeconds },
+        params: { path: { token: currToken } },
+      })
+      if (error) throw new Error(error.message ?? String(error))
+      toast.success(t('tokens.renewSuccess'))
       setModalOpen(false)
-      void refresh()
+      // 只有未过期/未撤销的行才渲染「续租」入口（后端 Lease 也会拒绝已过期令牌），
+      // 续租后仍命中当前筛选；就地更新该行，避免整表 refresh 折叠回第 1 页丢滚动位置。
+      // 优先消费服务端返回的令牌（过期时间以服务端时钟为准，本地 dayjs 仅作兜底）
+      const renewed = data?.token
+      if (renewed) {
+        setItems((prev) => prev.map((it) => (it.token === currToken ? renewed : it)))
+        return
+      }
+      const newExpiredAt = dayjs().add(expireSeconds, 'second').toISOString()
+      setItems((prev) =>
+        prev.map((it) =>
+          it.token === currToken ? { ...it, expiredAt: newExpiredAt, isExpired: false } : it,
+        ),
+      )
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
@@ -435,6 +512,36 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
             </Button>
           )}
         </div>
+        <ActiveFilterBar
+          items={[
+            ...(adminMode && search
+              ? [
+                  {
+                    key: 'search',
+                    label: `${t('common.search')}: ${search}`,
+                    onRemove: () => setSearch(''),
+                  },
+                ]
+              : []),
+            ...(adminMode && mineOnly
+              ? [{ key: 'mine', label: t('tokens.mineOnly'), onRemove: () => setMineOnly(false) }]
+              : []),
+            ...(statusFilter !== 'all'
+              ? [
+                  {
+                    key: 'status',
+                    label: `${t('tokens.statusFilter')}: ${t(STATUS_KEY[statusFilter])}`,
+                    onRemove: () => setStatusFilter('all'),
+                  },
+                ]
+              : []),
+          ]}
+          onClearAll={() => {
+            setSearch('')
+            setMineOnly(false)
+            setStatusFilter('all')
+          }}
+        />
       </div>
 
       {/* 列表：flex 撑满剩余高度，容器内滚动（对齐 repos/events 无限加载） */}
@@ -444,6 +551,19 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
       >
         {initialLoading ? (
           <SkeletonList count={8} bare />
+        ) : error && items.length === 0 ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <Empty
+              icon="alert"
+              text={error}
+              action={
+                <Button variant="outline" size="sm" onClick={() => void refresh()}>
+                  <Icon name="refresh" className="size-3.5" />
+                  {t('common.retry')}
+                </Button>
+              }
+            />
+          </div>
         ) : items.length === 0 ? (
           <div className="flex h-full items-center justify-center p-8">
             <Empty text={t('common.empty')} icon="key" />
@@ -529,16 +649,14 @@ export function AccessTokenManager({ adminView = false }: { adminView?: boolean 
         )}
 
         {/* 无限下拉哨兵：滚到底自动加载下一页；无更多数据时显示到底提示 */}
-        <div ref={sentinelRef} className="flex h-10 items-center justify-center gap-2">
-          {loadingMore ? (
-            <span className="flex items-center gap-1.5 text-[12px] text-mute">
-              <Icon name="loader" className="animate-spin text-[13px]" />
-              {t('common.loadingMore')}
-            </span>
-          ) : items.length > 0 && !hasMore ? (
-            <span className="text-[12px] text-faint">{t('common.noMore')}</span>
-          ) : null}
-        </div>
+        <ListSentinel
+          sentinelRef={sentinelRef}
+          loadingMore={loadingMore}
+          loadMoreError={loadMoreError}
+          hasMore={hasMore}
+          hasItems={items.length > 0}
+          onRetry={() => void fetchList(page, true)}
+        />
       </div>
 
       {/* 创建 / 续租弹窗 */}

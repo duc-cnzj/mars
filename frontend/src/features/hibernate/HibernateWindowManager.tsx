@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/lib/toast'
 import type { components } from '@/api/schema'
@@ -6,12 +6,19 @@ import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { invalidateHibernateWindows } from '@/api/hibernateWindowsCache'
 import { Icon } from '@/components/Icons'
+import { TruncatedText } from '@/components/TruncatedText'
 import { SearchableSelect, type SearchableSelectOption } from '@/components/SearchableSelect'
 import { Empty, SkeletonList } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
 import { Input } from '@/components/ui/shadcn/input'
 import { Switch } from '@/components/ui/shadcn/switch'
 import { Textarea } from '@/components/ui/shadcn/textarea'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/shadcn/tooltip'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -50,31 +57,36 @@ const MAX_REPO_CHIPS = 6
 
 /**
  * 列表行「引用仓库」chips：空态展示 i18n 文案，非空最多渲染 MAX_REPO_CHIPS 个仓库名、
- * 超出折叠为 +N（hover 显示其余）。名字过长行内截断（title 兜底）避免撑破行布局。
+ * 超出折叠为 +N（hover 显示其余）。名字过长行内截断并由 TruncatedText 统一 Tooltip 展示全文。
  */
 function RepoRefChips({ names }: { names: string[] }) {
   const { t } = useTranslation()
   if (names.length === 0) {
     return <span className="text-[12px] text-faint">{t('hibernateWindows.reposEmpty')}</span>
   }
+  const rest = names.slice(MAX_REPO_CHIPS).join(', ')
   return (
     <>
       {names.slice(0, MAX_REPO_CHIPS).map((name) => (
-        <span
+        <TruncatedText
           key={name}
-          className="max-w-[12rem] truncate rounded bg-raised px-1.5 py-0.5 font-mono text-[11px] text-mute"
-          title={name}
-        >
-          {name}
-        </span>
+          text={name}
+          className="max-w-[12rem] rounded bg-raised px-1.5 py-0.5 font-mono text-[11px] text-mute"
+        />
       ))}
       {names.length > MAX_REPO_CHIPS && (
-        <span
-          className="rounded bg-raised px-1.5 py-0.5 text-[11px] text-faint"
-          title={names.slice(MAX_REPO_CHIPS).join(', ')}
-        >
-          +{names.length - MAX_REPO_CHIPS}
-        </span>
+        <TooltipProvider delayDuration={100}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="rounded bg-raised px-1.5 py-0.5 text-[11px] text-faint">
+                +{names.length - MAX_REPO_CHIPS}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-[min(320px,80vw)] break-words">
+              {rest}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       )}
     </>
   )
@@ -90,6 +102,11 @@ export function HibernateWindowManager() {
   const [items, setItems] = useState<WindowModel[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  /** 首屏加载失败错误（列表为空时替代「暂无数据」展示 + 就地重试） */
+  const [error, setError] = useState('')
+  /** 最新列表快照：fetchList 闭包据此判断失败时是否已有数据 */
+  const itemsRef = useRef<WindowModel[]>([])
+  itemsRef.current = items
   // null=关闭；非空=编辑该条（新建时 id 为空）
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
@@ -105,14 +122,20 @@ export function HibernateWindowManager() {
   const [repoOptions, setRepoOptions] = useState<SearchableSelectOption[]>([])
   const [configLoading, setConfigLoading] = useState(false)
   const [configSaving, setConfigSaving] = useState(false)
+  /** 配置弹窗请求序号：快速切换/关闭时丢弃旧请求的晚到响应，防止异步失败关掉新弹窗 */
+  const configSeqRef = useRef(0)
 
   const fetchList = useCallback(async () => {
     try {
       const { data, error } = await api.GET(API.hibernateWindows)
       if (error) throw new Error(error.message ?? String(error))
       setItems(data?.items ?? [])
+      setError('')
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      // 列表为空（首屏）→ 就地错误态 + 重试；已有数据（刷新）→ 仅 toast，不清空已有内容
+      if (itemsRef.current.length === 0) setError(msg)
+      else toast.error(msg)
     }
   }, [])
 
@@ -215,11 +238,13 @@ export function HibernateWindowManager() {
   // 打开「配置引用仓库」弹窗：清空选择后懒拉候选仓库（已配休眠段的仓库，含禁用），
   // 并以该窗当前引用的仓库名预勾选（repoNames 与候选同源，正常情况下全部命中）。
   const openConfig = async (w: WindowModel) => {
+    const seq = ++configSeqRef.current
     setConfigTarget(w)
     setConfigSelected([])
     setConfigLoading(true)
     try {
       const { data, error } = await api.GET(API.adminHibernateRepos)
+      if (seq !== configSeqRef.current) return
       if (error) throw new Error(error.message ?? String(error))
       const opts: SearchableSelectOption[] = (data?.items ?? []).map((r) => ({
         value: String(r.id),
@@ -229,10 +254,11 @@ export function HibernateWindowManager() {
       const referenced = new Set(w.repoNames ?? [])
       setConfigSelected(opts.filter((o) => referenced.has(o.label)).map((o) => o.value))
     } catch (e) {
+      if (seq !== configSeqRef.current) return
       toast.error(e instanceof Error ? e.message : String(e))
       setConfigTarget(null)
     } finally {
-      setConfigLoading(false)
+      if (seq === configSeqRef.current) setConfigLoading(false)
     }
   }
 
@@ -287,6 +313,26 @@ export function HibernateWindowManager() {
       <div className="rounded-lg border border-line bg-surface">
         {loading ? (
           <SkeletonList count={4} bare />
+        ) : error && items.length === 0 ? (
+          <div className="flex items-center justify-center p-8">
+            <Empty
+              icon="alert"
+              text={error}
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLoading(true)
+                    void fetchList().finally(() => setLoading(false))
+                  }}
+                >
+                  <Icon name="refresh" className="size-3.5" />
+                  {t('common.retry')}
+                </Button>
+              }
+            />
+          </div>
         ) : items.length === 0 ? (
           <div className="flex items-center justify-center p-8">
             <Empty text={t('hibernateWindows.empty')} icon="clock" />

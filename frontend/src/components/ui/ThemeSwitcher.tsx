@@ -25,7 +25,7 @@ type ThemeTaglineKey =
   | 'themes.mint.tagline'
   | 'themes.lavender.tagline'
 
-const THEME_NAME_KEY: Record<ThemeId, ThemeNameKey> = {
+export const THEME_NAME_KEY: Record<ThemeId, ThemeNameKey> = {
   seiji: 'themes.seiji.name',
   magenta: 'themes.magenta.name',
   latte: 'themes.latte.name',
@@ -68,9 +68,9 @@ export function ThemeSwitcher({
         <button
           type="button"
           aria-label={t('themes.switchTo')}
-          className={`flex h-8 items-center gap-2 rounded-lg px-2.5 text-[12px] transition-colors focus-visible:outline-none ${
+          className={`flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/40 ${
             onAccent
-              ? 'border border-primary-foreground/20 bg-primary-foreground/10 text-primary-foreground hover:bg-primary-foreground/15'
+              ? 'text-primary-foreground hover:bg-primary-foreground/10'
               : 'border border-line bg-raised text-ink hover:bg-surface'
           }`}
         >
@@ -81,7 +81,7 @@ export function ThemeSwitcher({
               borderColor: onAccent ? 'rgba(255,255,255,0.4)' : 'var(--border-strong)',
             }}
           />
-          <span className="hidden min-[560px]:block">
+          <span className="hidden lg:block">
             {t(THEME_NAME_KEY[current.id])}
           </span>
           <Icon name="chevron-down" className="size-3.5 shrink-0 opacity-60" />
@@ -99,7 +99,7 @@ export function ThemeSwitcher({
             <span>+</span>
             <span>Shift</span>
             <span>+</span>
-            <span>，</span>
+            <span>,</span>
           </kbd>
         </div>
         <DropdownMenuSeparator />

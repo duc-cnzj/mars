@@ -39,6 +39,10 @@ export function ClusterStatus() {
       .then(({ data }) => {
         if (alive) setInfo(data?.item ?? null)
       })
+      .catch(() => {
+        /* 网络异常按无数据处理，WS 推送仍可兜底展示 */
+        if (alive) setInfo(null)
+      })
       .finally(() => {
         if (alive) setLoading(false)
       })
@@ -53,15 +57,14 @@ export function ClusterStatus() {
   // 请求在途且无任何数据：灰色呼吸点占位（骨架屏），包裹结构与加载后完全一致，位置不跳动
   if (loading && !active) {
     return (
-      <div className="flex h-8 items-center" aria-busy>
-        <button
-          type="button"
-          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-primary-foreground"
-          aria-label={t('header.clusterStatus')}
-        >
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-primary-foreground/25 motion-reduce:animate-none" />
-        </button>
-      </div>
+      <button
+        type="button"
+        className="flex h-8 items-center gap-2 rounded-lg px-2 text-primary-foreground transition-colors hover:bg-primary-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/40"
+        aria-label={t('header.clusterStatus')}
+        aria-busy
+      >
+        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-primary-foreground/25 motion-reduce:animate-none" />
+      </button>
     )
   }
   // 无数据 / 未知状态 → 不渲染，避免悬挂红叉
@@ -83,7 +86,7 @@ export function ClusterStatus() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex h-8 items-center gap-2 rounded-lg px-2 py-1.5 text-primary-foreground"
+          className="flex h-8 items-center gap-2 rounded-lg px-2 text-primary-foreground transition-colors hover:bg-primary-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/40"
           aria-label={t('header.clusterStatus')}
         >
           <span className={`h-2.5 w-2.5 rounded-full motion-reduce:animate-none ${cls.dot}`} />

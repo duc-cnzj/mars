@@ -17,6 +17,8 @@ type HibernateWindow = components['schemas']['hibernate.HibernateWindow']
 const TTL_MS = 60_000
 let cache: { items: HibernateWindow[]; until: number } | null = null
 let inflight: Promise<HibernateWindow[]> | null = null
+/** 缓存代际：invalidate 时自增，使失效前发出的在途请求既不被复用也不回填旧值 */
+let generation = 0
 
 /** 取全部全局休眠时间窗：命中缓存（TTL 内）直接返回，否则拉取并缓存，成功才缓存 */
 export function getHibernateWindows(): Promise<HibernateWindow[]> {
@@ -25,22 +27,28 @@ export function getHibernateWindows(): Promise<HibernateWindow[]> {
     cache = null
   }
   if (inflight) return inflight
-  inflight = api
+  const gen = generation
+  const request = api
     .GET(API.hibernateWindows)
     .then(({ data }) => {
       const items = data?.items ?? []
-      cache = { items, until: Date.now() + TTL_MS }
+      // 失效后旧请求返回不能回填缓存，避免管理员改完仍展示旧时段
+      if (gen === generation) cache = { items, until: Date.now() + TTL_MS }
       return items
     })
     .catch(() => []) // 失败静默降级为空（调用方回退只显示窗名），不缓存
     .finally(() => {
-      inflight = null
+      if (gen === generation) inflight = null
     })
-  return inflight
+  inflight = request
+  return request
 }
 
 /** 使缓存立即失效，下次 getHibernateWindows 重新拉取。后台时间窗增删改成功后必须调用，
  *  否则各消费方（项目卡片弹层 / 详情 / 配置页）最多 60s 内仍显示旧时段或已删除的窗。 */
 export function invalidateHibernateWindows(): void {
+  generation += 1
   cache = null
+  // 丢弃在途请求：新调用方必须发起失效后的新请求，不能复用旧代际结果
+  inflight = null
 }

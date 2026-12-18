@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/lib/toast'
-import { POD_DEBOUNCE_MS } from '@/lib/constants'
+import { POD_DEBOUNCE_MS, REVOKE_OBJECT_URL_MS } from '@/lib/constants'
 import type { components } from '@/api/schema'
 import { api } from '@/api/client'
 import { API, containerStreamLogsUrl } from '@/api/endpoints'
@@ -380,7 +380,8 @@ export function TabLog({
     const ts = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
     a.download = `project-${projectId}-logs-${ts}.log`
     a.click()
-    URL.revokeObjectURL(url)
+    // 延迟 revoke：部分浏览器（Firefox）在 click 同步 revoke 时会中断下载
+    window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_OBJECT_URL_MS)
     toast.success(t('project.logDownloadSuccess'))
   }
 

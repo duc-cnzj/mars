@@ -48,6 +48,8 @@ export function useDraggableDialog(onResize?: () => void) {
   // 避免每次 pointermove 都 setRect 触发整个弹窗子树重渲染（日志/xterm 很重 → 延迟高、跟手不准）
   const dragRef = useRef<{ startX: number; startY: number; orig: Rect; el: HTMLDivElement } | null>(null)
   const resizeRef = useRef<{ startX: number; startY: number; orig: Rect; dir: ResizeDir; el: HTMLDivElement } | null>(null)
+  // 当前手势的 window 监听清理函数：手势结束/被 pointercancel/组件卸载时统一摘除
+  const gestureCleanupRef = useRef<(() => void) | null>(null)
 
   const bringToFront = useCallback(() => setZIndex(() => nextZIndex()), [])
 
@@ -104,11 +106,16 @@ export function useDraggableDialog(onResize?: () => void) {
       d.el.style.translate = 'none'
       d.el.style.maxWidth = 'none'
     }
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      if (gestureCleanupRef.current === cleanup) gestureCleanupRef.current = null
+    }
     const up = () => {
       const d = dragRef.current
       dragRef.current = null
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
+      cleanup()
       if (!d || !d.el.isConnected) return
       // 结束时按真实位置提交 state（供最大化还原 / 窗口 resize 钳制读取），只重渲染一次。
       // 必须保留 prev：双击最大化/还原时，双击的前两拍 pointerup 也会走到这里提交 rect，
@@ -116,8 +123,11 @@ export function useDraggableDialog(onResize?: () => void) {
       const rr = d.el.getBoundingClientRect()
       setRect((r) => ({ x: rr.left, y: rr.top, width: rr.width, height: rr.height, prev: r?.prev }))
     }
+    gestureCleanupRef.current?.()
+    gestureCleanupRef.current = cleanup
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }, [bringToFront])
 
   /** 四边/四角缩放：拖动中直接改元素 style（无重渲染），松开时提交一次 rect */
@@ -180,17 +190,25 @@ export function useDraggableDialog(onResize?: () => void) {
         r.el.style.height = `${height}px`
         r.el.style.maxWidth = 'none'
       }
+      const cleanup = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', up)
+        if (gestureCleanupRef.current === cleanup) gestureCleanupRef.current = null
+      }
       const up = () => {
         const r = resizeRef.current
         resizeRef.current = null
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
+        cleanup()
         if (!r || !r.el.isConnected) return
         const rr = r.el.getBoundingClientRect()
         setRect((cur) => ({ x: rr.left, y: rr.top, width: rr.width, height: rr.height, prev: cur?.prev }))
       }
+      gestureCleanupRef.current?.()
+      gestureCleanupRef.current = cleanup
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
+      window.addEventListener('pointercancel', up)
     },
     [bringToFront],
   )
@@ -266,6 +284,17 @@ export function useDraggableDialog(onResize?: () => void) {
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
+
+  // 卸载时手势未结束：摘除 window 监听并清空手势态，避免弹窗关闭后监听残留
+  useEffect(
+    () => () => {
+      gestureCleanupRef.current?.()
+      gestureCleanupRef.current = null
+      dragRef.current = null
+      resizeRef.current = null
+    },
+    [],
+  )
 
   const isMaximized =
     rect !== null && rect.width >= window.innerWidth - 1 && rect.height >= window.innerHeight - 1

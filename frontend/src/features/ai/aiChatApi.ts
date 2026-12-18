@@ -34,6 +34,8 @@ export interface ChatMessage {
   content?: string
   tool_calls?: ChatToolCall[]
   tool_call_id?: string
+  /** 工具结果是否成功：仅本地界面展示与持久化使用，下发请求前会剥离（服务端协议无此字段）。 */
+  ok?: boolean
 }
 
 /** /api/ai/chat/status 的响应。 */
@@ -85,7 +87,12 @@ export function streamChat(
   signal: AbortSignal,
   onEvent: (event: ChatEvent) => void,
 ): Promise<void> {
-  return streamSSE(API.aiChat, { messages, bindings, locale }, signal, onEvent)
+  return streamSSE(
+    API.aiChat,
+    { messages: stripToolOutcome(messages), bindings, locale },
+    signal,
+    onEvent,
+  )
 }
 
 /**
@@ -103,10 +110,21 @@ export function streamConfirm(
 ): Promise<void> {
   return streamSSE(
     API.aiChatConfirm,
-    { ticket, approved, messages, bindings, locale },
+    { ticket, approved, messages: stripToolOutcome(messages), bindings, locale },
     signal,
     onEvent,
   )
+}
+
+/** 剥离仅本地使用的工具结果字段，保持下发消息与服务端协议一致（其余字段原样透传）。 */
+function stripToolOutcome(messages: ChatMessage[]): ChatMessage[] {
+  if (!messages.some((message) => message.ok !== undefined)) return messages
+  return messages.map((message) => {
+    if (message.ok === undefined) return message
+    const wire = { ...message }
+    delete wire.ok
+    return wire
+  })
 }
 
 /** 发送 JSON 请求并逐帧解析 text/event-stream。 */
@@ -136,17 +154,19 @@ async function streamSSE(
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  // 帧之间以空行分隔；心跳注释帧（": ping"）由 parseFrame 忽略。
+  // 帧之间以空行分隔；SSE 规范允许 CRLF/LF/CR 三种行结束符，兼容代理改写为 CRLF 的流。
+  // 心跳注释帧（": ping"）由 parseFrame 忽略。
+  const separator = /(?:\r\n|\r(?!\n)|\n){2}/
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
     buffer += decoder.decode(value, { stream: true })
-    let boundary = buffer.indexOf('\n\n')
-    while (boundary >= 0) {
-      const event = parseFrame(buffer.slice(0, boundary))
-      buffer = buffer.slice(boundary + 2)
+    let boundary = separator.exec(buffer)
+    while (boundary) {
+      const event = parseFrame(buffer.slice(0, boundary.index))
+      buffer = buffer.slice(boundary.index + boundary[0].length)
       if (event) onEvent(event)
-      boundary = buffer.indexOf('\n\n')
+      boundary = separator.exec(buffer)
     }
   }
   // 流结束时刷新解码器：多字节字符可能残留在最后一块里。
@@ -159,8 +179,7 @@ async function streamSSE(
 function parseFrame(block: string): ChatEvent | null {
   let event = ''
   const data: string[] = []
-  for (const raw of block.split('\n')) {
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+  for (const line of block.split(/\r\n|\r|\n/)) {
     if (line.startsWith(':')) continue
     if (line.startsWith('event:')) {
       event = line.slice('event:'.length).trim()

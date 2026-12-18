@@ -58,17 +58,25 @@ export function Login() {
       .then(({ data }) => {
         if (data) setBgInfo(data)
       })
+      .catch(() => {
+        /* 背景图拉取失败保持默认主题背景 */
+      })
   }, [])
 
   useEffect(() => {
     fetchBg()
     // 拉取 SSO 配置（若启用则展示 OIDC 登录 Tab），并恢复登录方式记忆
-    void api.GET(API.authSettings).then(({ data }) => {
-      if (!data) return
-      const items = (data as SettingsResponse).items.filter((i) => i.enabled)
-      setSsoItems(items)
-      setTab(items.length > 0 ? getSavedLoginType() : 'password')
-    })
+    void api
+      .GET(API.authSettings)
+      .then(({ data }) => {
+        if (!data) return
+        const items = (data as SettingsResponse).items.filter((i) => i.enabled)
+        setSsoItems(items)
+        setTab(items.length > 0 ? getSavedLoginType() : 'password')
+      })
+      .catch(() => {
+        /* SSO 配置拉取失败仅隐藏 SSO 入口，不影响账号密码登录 */
+      })
   }, [fetchBg])
 
   const onSubmit = async (e: FormEvent) => {

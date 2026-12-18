@@ -1,6 +1,7 @@
 import { isValidElement, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { CopyButton } from '@/components/CopyButton'
 import { getHighlightSyntax } from '@/lib/highlight'
 
 /**
@@ -20,11 +21,18 @@ export function Markdown({ children }: { children: string }) {
           pre: ({ children }) => {
             const { text, lang } = extractCode(children)
             return (
-              // 底色固定暗色，正文字色必须同时固定：否则继承容器 text-ink，
-              // 在浅色主题下就是深字压深底（Prism 只为 .token 上色，纯文本会看不见）。
-              <pre className="my-3 overflow-x-auto rounded-lg border border-line bg-[#1e1e1e] px-3 py-2 text-[12px] leading-relaxed text-[#eee]">
-                <code dangerouslySetInnerHTML={{ __html: getHighlightSyntax(text, lang) }} />
-              </pre>
+              <div className="relative my-3">
+                {/* 底色固定暗色，正文字色必须同时固定：否则继承容器 text-ink，
+                    在浅色主题下就是深字压深底（Prism 只为 .token 上色，纯文本会看不见）。 */}
+                <pre className="overflow-x-auto rounded-lg border border-line bg-[#1e1e1e] px-3 py-2 pr-10 text-[12px] leading-relaxed text-[#eee]">
+                  <code dangerouslySetInnerHTML={{ __html: getHighlightSyntax(text, lang) }} />
+                </pre>
+                {/* 代码块固定暗底：复制按钮用固定浅色，避免浅色主题下 text-faint 深字压暗底 */}
+                <CopyButton
+                  text={text}
+                  className="absolute right-1.5 top-1.5 text-[#bbb] hover:bg-white/10 hover:text-white"
+                />
+              </div>
             )
           },
           // 行内代码；块级代码已在上面的 pre 里整体处理。

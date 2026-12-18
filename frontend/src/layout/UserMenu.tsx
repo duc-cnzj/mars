@@ -44,7 +44,7 @@ export function UserMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-primary-foreground transition-colors hover:bg-primary-foreground/10 focus-visible:outline-none"
+          className="flex h-8 items-center gap-2 rounded-lg px-2 text-primary-foreground transition-colors hover:bg-primary-foreground/10 focus-visible:outline-none"
         >
           <Avatar className="size-[22px]">
             {user?.avatar && <AvatarImage src={user.avatar} alt={user?.name ?? ''} />}
@@ -52,7 +52,8 @@ export function UserMenu() {
               <Icon name="user" className="size-3.5" />
             </AvatarFallback>
           </Avatar>
-          <span className="max-w-[22vw] truncate text-[13px]">{user?.name ?? ''}</span>
+          {/* 窄屏隐藏用户名，只留头像 + 箭头，避免右侧控件拥挤 */}
+          <span className="hidden max-w-[22vw] truncate text-[13px] sm:inline">{user?.name ?? ''}</span>
           <Icon name="chevron-down" className="text-[12px] opacity-70" />
         </button>
       </DropdownMenuTrigger>

@@ -13,6 +13,8 @@ import { getToken } from '@/api/token'
 import { toast } from '@/lib/toast'
 import { REVOKE_OBJECT_URL_MS, SEARCH_DEBOUNCE_MS } from '@/lib/constants'
 import { Icon } from '@/components/Icons'
+import { ActiveFilterBar } from '@/components/ActiveFilterBar'
+import { ListSentinel } from '@/components/ListSentinel'
 import { Empty, SkeletonList, Tag, type Tone } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
 import { SearchInput } from '@/components/SearchInput'
@@ -127,6 +129,9 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
   const [items, setItems] = useState<EventModel[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(true)
+  // 触底追加失败标记：失败后哨兵不再自动重试（否则 loadingMore 翻转重建 observer 会立刻再次触发，形成死循环），
+  // 改为哨兵位展示「重试」按钮由用户显式恢复
+  const [loadMoreError, setLoadMoreError] = useState(false)
   // 筛选/搜索从 URL query 恢复：刷新/分享链接/前进后退都保留上次条件。
   // 首帧即带上恢复值（debouncedSearch 同步），避免先空载再按条件重拉的闪烁
   const [searchParams, setSearchParams] = useSearchParams()
@@ -141,9 +146,13 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
   const [initialLoading, setInitialLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  // 首屏/整页加载失败原因：无数据时展示错误态 + 重试，不再伪装成「暂无数据」
+  const [error, setError] = useState('')
   const [diskUsage, setDiskUsage] = useState('')
   const sentinelRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const itemsRef = useRef<EventModel[]>([])
+  itemsRef.current = items
   const busyRef = useRef(false)
   const reqIdRef = useRef(0)
   const refreshingRef = useRef(false)
@@ -179,7 +188,10 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
       const id = ++reqIdRef.current
       busyRef.current = true
       if (append) setLoadingMore(true)
-      else setInitialLoading(true)
+      else {
+        setInitialLoading(true)
+        setLoadMoreError(false)
+      }
       try {
         const { data, error } = await api.GET(API.events, {
           params: {
@@ -198,11 +210,18 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
         if (!data) return
         if (id !== reqIdRef.current) return // 已有更新的请求，丢弃过期响应（防止筛选切换竞态）
         setItems((prev) => (append ? [...prev, ...data.items] : data.items))
+        setLoadMoreError(false)
+        if (!append) setError('')
         // 事件接口无 total：回满一页即认为可能还有下一页
         setHasMore(data.items.length === PAGE_SIZE)
       } catch (e) {
         if (id !== reqIdRef.current) return
-        toast.error(e instanceof Error ? e.message : String(e))
+        const msg = e instanceof Error ? e.message : String(e)
+        if (!append && itemsRef.current.length === 0) setError(msg)
+        else {
+          if (append) setLoadMoreError(true)
+          toast.error(msg)
+        }
       } finally {
         if (id === reqIdRef.current) {
           busyRef.current = false
@@ -218,9 +237,14 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
   // 普通用户跳过请求，避免必 403 的调用与未捕获的 rejection
   useEffect(() => {
     if (!isAdmin) return
-    void api.GET(API.fileDiskInfo).then(({ data }) => {
-      if (data) setDiskUsage(data.humanizeUsage)
-    })
+    void api
+      .GET(API.fileDiskInfo)
+      .then(({ data }) => {
+        if (data) setDiskUsage(data.humanizeUsage)
+      })
+      .catch(() => {
+        /* 文件占用为辅助展示信息，网络失败不阻塞事件列表 */
+      })
   }, [isAdmin])
 
   // 搜索防抖 300ms（SEARCH_DEBOUNCE_MS）
@@ -257,6 +281,17 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
   // 会连续翻页请求直至 hasMore 为 false（用户不动滚动也会一直拉取）
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 })
+    // 条件已变：作废在途请求（reqId 自增后旧响应落不进 setItems）。尤其刷新进行中切筛选时，
+    // 下方 fetch effect 会因 refreshingRef 守卫跳过启动新请求，若不主动作废，旧条件的刷新响应
+    // 仍会通过 id 校验回填到新筛选列表上（新条件首拉若失败则错误列表常驻）。
+    reqIdRef.current++
+    // 条件变化先清空旧列表：新条件请求失败时才能落错误态，不会把旧条件结果挂在新筛选下；
+    // 同步置 initialLoading 让骨架屏接管（旧页码非 1 时本 commit 的 fetch effect 会跳过，
+    // fetchList 要等下一次 commit 才 setInitialLoading，中间会闪一帧空态）
+    setItems([])
+    setHasMore(false)
+    setLoadMoreError(false)
+    setInitialLoading(true)
     setPage(1)
   }, [filterKey])
 
@@ -280,7 +315,7 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
     if (!el || !root) return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !busyRef.current && !refreshing) {
+        if (entries[0].isIntersecting && hasMore && !loadMoreError && !busyRef.current && !refreshing) {
           setPage((p) => p + 1)
         }
       },
@@ -288,7 +323,7 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasMore, initialLoading, loadingMore, refreshing])
+  }, [hasMore, loadMoreError, initialLoading, loadingMore, refreshing])
 
   const refresh = async () => {
     if (refreshingRef.current) return
@@ -560,6 +595,28 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
             </button>
           ))}
         </div>
+        <ActiveFilterBar
+          items={[
+            ...(search
+              ? [
+                  {
+                    key: 'search',
+                    label: `${t('common.search')}: ${search}`,
+                    onRemove: () => setSearch(''),
+                  },
+                ]
+              : []),
+            ...actionType.map((v) => ({
+              key: `action-${v}`,
+              label: t(ACTION_KEY[v]),
+              onRemove: () => toggleAction(v),
+            })),
+          ]}
+          onClearAll={() => {
+            setSearch('')
+            setActionType([])
+          }}
+        />
       </div>
 
       {/* 列表：flex 撑满剩余高度，容器内滚动（对齐旧版 div 内无限加载） */}
@@ -569,6 +626,19 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
       >
         {initialLoading ? (
           <SkeletonList count={8} bare />
+        ) : error && items.length === 0 ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <Empty
+              icon="alert"
+              text={error}
+              action={
+                <Button variant="outline" size="sm" onClick={() => void refresh()}>
+                  <Icon name="refresh" className="size-3.5" />
+                  {t('common.retry')}
+                </Button>
+              }
+            />
+          </div>
         ) : items.length === 0 ? (
           <div className="flex h-full items-center justify-center p-8">
             <Empty text={t('common.empty')} icon="pulse" />
@@ -609,16 +679,14 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
         )}
 
         {/* 无限下拉哨兵：滚到底自动加载下一页；无更多数据时显示到底提示 */}
-        <div ref={sentinelRef} className="flex h-10 items-center justify-center gap-2">
-          {loadingMore ? (
-            <span className="flex items-center gap-1.5 text-[12px] text-mute">
-              <Icon name="loader" className="animate-spin text-[13px]" />
-              {t('common.loadingMore')}
-            </span>
-          ) : items.length > 0 && !hasMore ? (
-            <span className="text-[12px] text-faint">{t('common.noMore')}</span>
-          ) : null}
-        </div>
+        <ListSentinel
+          sentinelRef={sentinelRef}
+          loadingMore={loadingMore}
+          loadMoreError={loadMoreError}
+          hasMore={hasMore}
+          hasItems={items.length > 0}
+          onRetry={() => void fetchList(page, actionType, debouncedSearch, true)}
+        />
       </div>
 
       {/* 改动 diff */}

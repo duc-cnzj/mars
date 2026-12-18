@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/lib/toast'
 import type { components } from '@/api/schema'
@@ -6,6 +6,7 @@ import { api } from '@/api/client'
 import { API } from '@/api/endpoints'
 import { Icon } from '@/components/Icons'
 import { DialogDragFrame } from '@/components/DialogDragFrame'
+import { TruncatedText } from '@/components/TruncatedText'
 import { Tag, SegmentedSkeleton } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
 import {
@@ -80,6 +81,8 @@ export function CreateProjectModal({
   const [clusterBad, setClusterBad] = useState(false)
   // 部署日志占位开关：部署中/后展示日志（替换表单），对齐 TabEdit 查看/隐藏日志切换
   const [showLog, setShowLog] = useState(false)
+  // 选仓库配置请求序号：只接受最后一次选中仓库的响应，防止快速切换仓库时旧配置覆盖新仓库
+  const selectRepoSeqRef = useRef(0)
 
   // 集群健康：status=bad 时禁止部署（安全门控，纯前端）。
   // 只在弹窗打开时拉取——本组件随每张命名空间卡片挂载，若挂载即拉，
@@ -89,9 +92,14 @@ export function CreateProjectModal({
     if (!open) return
     setClusterBad(false)
     let alive = true
-    void api.GET(API.clusterInfo).then(({ data }) => {
-      if (alive && data?.item && data.item.status === 'bad') setClusterBad(true)
-    })
+    void api
+      .GET(API.clusterInfo)
+      .then(({ data }) => {
+        if (alive && data?.item && data.item.status === 'bad') setClusterBad(true)
+      })
+      .catch(() => {
+        /* 集群健康检查失败按非 bad 处理，不阻塞创建流程 */
+      })
     return () => {
       alive = false
     }
@@ -99,6 +107,9 @@ export function CreateProjectModal({
 
   // 打开弹窗：重置表单并拉取 repo 下拉
   useEffect(() => {
+    // 关闭/重开都作废在途的选中仓库请求，避免旧配置回写到重置后的表单
+    selectRepoSeqRef.current++
+    setLoadingConfig(false)
     if (!open) return
     setRepoId(0)
     setProjectName('')
@@ -120,12 +131,16 @@ export function CreateProjectModal({
       .then(({ data, error }) => {
         if (!error && data) setProjectOptions(data.items)
       })
+      .catch(() => {
+        /* 项目选项拉取失败保持空列表 */
+      })
       .finally(() => setLoadingProject(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   // 选中 repo → 拉取 mars 配置（elements/config/语言）
   const selectRepo = async (option: GitOption) => {
+    const seq = ++selectRepoSeqRef.current
     const id = Number(option.value)
     setRepoId(id)
     setProjectName(option.label)
@@ -143,6 +158,7 @@ export function CreateProjectModal({
       const { data, error } = await api.GET(API.reposDetail, {
         params: { path: { id } },
       })
+      if (seq !== selectRepoSeqRef.current) return
       if (error) throw new Error(error.message ?? String(error))
       const marsConfig = data?.item?.marsConfig
       if (marsConfig) {
@@ -154,40 +170,65 @@ export function CreateProjectModal({
         setConfigFileType(marsConfig.configFileType || 'yaml')
       }
     } catch (e) {
+      if (seq !== selectRepoSeqRef.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
-      setLoadingConfig(false)
+      if (seq === selectRepoSeqRef.current) setLoadingConfig(false)
     }
   }
 
   // 分支级联：选中 repo 且 needGitRepo 时拉取分支
   useEffect(() => {
-    if (!needGitRepo || gitProjectId <= 0 || repoId <= 0) return
+    if (!needGitRepo || gitProjectId <= 0 || repoId <= 0) {
+      setLoadingBranch(false)
+      return
+    }
     setLoadingBranch(true)
     setBranchOptions([])
+    let alive = true
     api
       .GET(API.gitBranchOptions, {
         params: { path: { gitProjectId }, query: { repoId } },
       })
       .then(({ data, error }) => {
-        if (!error && data) setBranchOptions(data.items)
+        if (alive && !error && data) setBranchOptions(data.items)
       })
-      .finally(() => setLoadingBranch(false))
+      .catch(() => {
+        /* 分支选项拉取失败保持空列表 */
+      })
+      .finally(() => {
+        if (alive) setLoadingBranch(false)
+      })
+    return () => {
+      alive = false
+    }
   }, [needGitRepo, gitProjectId, repoId])
 
   // commit 级联：选中分支后拉取 commit
   useEffect(() => {
-    if (!needGitRepo || gitProjectId <= 0 || !branch) return
+    if (!needGitRepo || gitProjectId <= 0 || !branch) {
+      setLoadingCommit(false)
+      return
+    }
     setLoadingCommit(true)
     setCommitOptions([])
+    let alive = true
     api
       .GET(API.gitCommitOptions, {
         params: { path: { gitProjectId, branch } },
       })
       .then(({ data, error }) => {
-        if (!error && data) setCommitOptions(data.items)
+        if (alive && !error && data) setCommitOptions(data.items)
       })
-      .finally(() => setLoadingCommit(false))
+      .catch(() => {
+        /* commit 选项拉取失败保持空列表 */
+      })
+      .finally(() => {
+        if (alive) setLoadingCommit(false)
+      })
+    return () => {
+      alive = false
+    }
   }, [needGitRepo, gitProjectId, branch])
 
   // 实时部署流：name 用选中 repo 的 label（未选中为空串，内部自动重订阅）
@@ -477,11 +518,12 @@ export function CreateProjectModal({
                           // tab value 用 't:' 前缀，避开与 'config' 哨兵值撞车（同 TabEdit 约定）
                           active={bottomTab === `t:${element.path}`}
                           onClick={() => setBottomTab(`t:${element.path}`)}
-                          title={element.description || element.path}
                         >
-                          <span className="block max-w-[200px] truncate">
-                            {element.description || element.path}
-                          </span>
+                          <TruncatedText
+                            text={element.description || element.path}
+                            className="block max-w-[200px]"
+                            tipZ="auto"
+                          />
                         </BottomTabButton>
                       ))}
                     </div>

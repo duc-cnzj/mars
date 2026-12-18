@@ -9,6 +9,7 @@ import { getHighlightSyntax } from '@/lib/highlight'
 import { copyText } from '@/lib/copy'
 import { selectAllOnDoubleClick } from '@/lib/selection'
 import { useOverlayZ } from '@/hooks/useOverlayZ'
+import { CopyButton } from '@/components/CopyButton'
 import { Icon, type IconName } from '@/components/Icons'
 import { Button } from '@/components/ui/shadcn/button'
 import { Input } from '@/components/ui/shadcn/input'
@@ -136,11 +137,11 @@ export function TabInfo({
       {/* 基础信息：show 接口标量元数据（id / repoId / version / gitProjectId / namespaceId）。
           项目 ID 作为最基础标识置首行，与其余标量元数据并列展示。 */}
       <Section icon="key" title={t('project.basicInfo')}>
-        <KV k={t('project.projectId')} v={detail.id ?? '-'} mono />
-        <KV k={t('project.repoId')} v={detail.repoId ?? '-'} mono />
-        <KV k={t('project.version')} v={detail.version ?? '-'} mono />
-        <KV k={t('project.gitProjectId')} v={detail.gitProjectId ?? '-'} mono />
-        <KV k={t('project.namespaceId')} v={detail.namespaceId ?? '-'} mono />
+        <KV k={t('project.projectId')} v={detail.id ?? '-'} mono copy={detail.id != null ? String(detail.id) : undefined} />
+        <KV k={t('project.repoId')} v={detail.repoId ?? '-'} mono copy={detail.repoId != null ? String(detail.repoId) : undefined} />
+        <KV k={t('project.version')} v={detail.version ?? '-'} mono copy={detail.version != null ? String(detail.version) : undefined} />
+        <KV k={t('project.gitProjectId')} v={detail.gitProjectId ?? '-'} mono copy={detail.gitProjectId != null ? String(detail.gitProjectId) : undefined} />
+        <KV k={t('project.namespaceId')} v={detail.namespaceId ?? '-'} mono copy={detail.namespaceId != null ? String(detail.namespaceId) : undefined} />
       </Section>
 
       {/* 定时休眠：仅仓库启用休眠能力时展示。**纯只读**——状态标签直接跟在标题后（休眠中 /
@@ -480,12 +481,13 @@ function Section({
   )
 }
 
-/** 键值对行 */
-function KV({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
+/** 键值对行；copy 传入可复制值（为空不渲染按钮，如缺省显示的 "-"）。 */
+function KV({ k, v, mono, copy }: { k: string; v: ReactNode; mono?: boolean; copy?: string }) {
   return (
-    <div className="flex items-baseline gap-2 text-[13px]">
+    <div className="flex items-center gap-2 text-[13px]">
       <span className="shrink-0 text-faint">{k}:</span>
       <span className={`min-w-0 break-all ${mono ? 'font-mono text-[12px]' : ''} text-ink`}>{v}</span>
+      {copy ? <CopyButton text={copy} /> : null}
     </div>
   )
 }

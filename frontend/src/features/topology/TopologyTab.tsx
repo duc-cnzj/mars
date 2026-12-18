@@ -8,10 +8,17 @@ import { API } from '@/api/endpoints'
 import { useWebsocket } from '@/hooks/useWebsocket'
 import { Icon } from '@/components/Icons'
 import { SearchInput } from '@/components/SearchInput'
+import { TruncatedText } from '@/components/TruncatedText'
 import { StatusDot } from '@/components/ui/StatusDot'
 import { Empty, SkeletonTopology } from '@/components/ui'
 import { Button } from '@/components/ui/shadcn/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/shadcn/popover'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/shadcn/tooltip'
 import { ContainerLogModal, type ContainerLogTarget } from '../projects/ContainerLogModal'
 import { dropKinds, HIDDEN_KINDS, withDerivedAppStatus } from './mockTopology'
 import { TopologyDetail } from './TopologyDetail'
@@ -155,16 +162,22 @@ export function TopologyTab({
   const [logTarget, setLogTarget] = useState<ContainerLogTarget | null>(null)
   const [killOpen, setKillOpen] = useState(false)
   const [confirmZ, setConfirmZ] = useState(0)
+  // 容器日志按钮 tooltip 的层级：位于可拖拽项目弹窗（z 动态 52+）内，
+  // 默认 z-50 会被宿主盖住，悬停时取下一个全局 z 置顶
+  const [logTipZ, setLogTipZ] = useState(50)
   const [killing, setKilling] = useState(false)
   const [podContainers, setPodContainers] = useState<StateContainer[]>([])
   // 项目访问地址（/api/endpoints 全量，Application 根节点详情卡片平铺展示；随每次树刷新一起拉）
   const [endpoints, setEndpoints] = useState<TopoEndpoint[]>([])
   // 手动刷新中：刷新按钮转圈禁用（兜底轮询/pod 事件不置位，不打扰用户）
   const [refreshing, setRefreshing] = useState(false)
+  /** 资源树请求序号：轮询/pod 事件/手动刷新可能并发，丢弃晚到的旧响应；切换项目时防止旧项目覆盖新图 */
+  const treeSeqRef = useRef(0)
 
   /** 拉取资源树 + 容器列表并提交给布局（幂等：节点集不变则位置不变，只重渲状态色/lifecycle）。
    *  容器接口失败不影响树刷新（该次无生命周期点，状态点回退健康色）。 */
   const fetchTree = useCallback(async () => {
+    const seq = ++treeSeqRef.current
     try {
       const [treeRes, containerRes, endpointRes] = await Promise.all([
         api.GET(API.projectsResourceTree, { params: { path: { id: project.id } } }),
@@ -174,6 +187,7 @@ export function TopologyTab({
           .GET(API.endpointsProject, { params: { path: { projectId: project.id } } })
           .catch(() => null),
       ])
+      if (seq !== treeSeqRef.current) return
       if (treeRes.error) throw new Error(treeRes.error.message ?? String(treeRes.error))
       if (!treeRes.data) return
       const items = containerRes?.data?.items ?? []
@@ -181,6 +195,7 @@ export function TopologyTab({
       setEndpoints(endpointRes?.data?.items ?? [])
       live.commitGraph(toTopoGraph(treeRes.data, buildPodStates(items)))
     } catch (e) {
+      if (seq !== treeSeqRef.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     }
   }, [project.id, live.commitGraph])
@@ -313,9 +328,12 @@ export function TopologyTab({
       ) : (
         <div className="flex flex-col gap-1">
           {podContainerNames.map((c) => (
-            <span key={c} className="truncate font-mono text-[12px] text-ink" title={c}>
-              {c}
-            </span>
+            <TruncatedText
+              key={c}
+              text={c}
+              className="min-w-0 font-mono text-[12px] text-ink"
+              tipZ="auto"
+            />
           ))}
         </div>
       )}
@@ -324,21 +342,33 @@ export function TopologyTab({
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap gap-1">
           {podContainerNames.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() =>
-                setLogTarget({
-                  namespace: selectedNode.namespace,
-                  pod: selectedNode.name,
-                  container: c,
-                })
-              }
-              title={c}
-              className="shrink-0 rounded border border-primary/50 px-1.5 py-px text-[11px] text-primary transition-colors hover:bg-primary/20"
-            >
-              {t('project.viewLog')}
-            </button>
+            <TooltipProvider key={c} delayDuration={100}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onMouseEnter={() => setLogTipZ(nextZIndex())}
+                    onClick={() =>
+                      setLogTarget({
+                        namespace: selectedNode.namespace,
+                        pod: selectedNode.name,
+                        container: c,
+                      })
+                    }
+                    className="shrink-0 rounded border border-primary/50 px-1.5 py-px text-[11px] text-primary transition-colors hover:bg-primary/20"
+                  >
+                    {t('project.viewLog')}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  style={{ zIndex: logTipZ }}
+                  className="max-w-[min(320px,80vw)] break-words"
+                >
+                  {c}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           ))}
         </div>
         <Popover

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { TruncatedText } from '@/components/TruncatedText'
 import { fmtCpuMilli, fmtMem, type PodMetric } from './board'
 
 /** Top Pod 排行维度：cpu（毫核）/ mem（字节），与 useResourceBoard 的 topSort 状态同源 */
@@ -58,10 +59,11 @@ export function TopPods({ pods, topSort, onTopSortChange }: {
               className="grid grid-cols-[1fr_auto_auto] items-center gap-3 px-4 py-2.5"
             >
               <div className="min-w-0">
-                <div className="truncate font-mono text-[12px] text-ink" title={p.pod}>
-                  {p.pod}
-                </div>
-                <div className="truncate font-mono text-[10px] text-faint">{p.namespace}</div>
+                <TruncatedText text={p.pod} className="block font-mono text-[12px] text-ink" />
+                <TruncatedText
+                  text={p.namespace}
+                  className="block font-mono text-[10px] text-faint"
+                />
               </div>
               <div className="w-20 shrink-0 text-right font-mono text-[11px] tabular-nums text-mute">
                 {fmtCpuMilli(p.cpuMilli)}

@@ -1,14 +1,14 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
-import { isMac } from '@/lib/platform'
+import { registerPageSearch } from '@/lib/pageSearch'
 import { Input } from '@/components/ui/shadcn/input'
 import { Kbd } from '@/components/ui/Kbd'
 import { Icon } from './Icons'
 
 /**
- * 通用搜索框：左侧放大镜 + 右侧快捷键徽标（⌘K / Ctrl K）/ 有值时变清除按钮。
- * 内嵌 ctrl/cmd+k 全局快捷键聚焦（对齐 workbench 交互）。
+ * 通用搜索框：左侧放大镜 + 右侧快捷键徽标（`/`）/ 有值时变清除按钮。
+ * 挂载时注册到全局页面搜索注册表，由 AppLayout 的单一键盘分发器响应 `/` 聚焦本框。
  */
 export function SearchInput({
   value,
@@ -27,17 +27,11 @@ export function SearchInput({
   const { t } = useTranslation()
   const ref = useRef<HTMLInputElement>(null)
 
-  // ctrl/cmd + k 聚焦搜索框
+  // 注册到页面搜索注册表：`/` 由全局分发器统一处理（避免多实例各自挂 window 监听抢焦点）
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        ref.current?.focus()
-        ref.current?.select()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const el = ref.current
+    if (!el) return
+    return registerPageSearch(el)
   }, [])
 
   const hasValue = value.length > 0
@@ -56,19 +50,26 @@ export function SearchInput({
         aria-label={t('common.search')}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+          if (hasValue) {
+            // 有值：Esc 清空并保持焦点，阻止冒泡避免连带关闭外层弹窗/面板
+            e.preventDefault()
+            e.stopPropagation()
+            onChange('')
+            return
+          }
+          e.currentTarget.blur()
+        }}
         placeholder={placeholder}
         className={cn(
           // shadcn 基座（bg-transparent / md:text-sm / placeholder:text-ink/30 /
           // transition-[color,box-shadow]）在 v4 排序里会后于本组覆盖类，需用 ! 强制；
           // 圆角/边框/内边距/focus bg 已确认能自然胜出。focus ring 沿用基座 ring-[3px] ring-ring/50 保持全站一致。
-          // Ctrl K 徽标更宽，非 mac 需要更多右侧空间，避免与文本重叠
+          // 右侧徽标改为单字符 `/`，预留空间按清除按钮与徽标尺寸收敛
           size === 'sm'
-            ? isMac
-              ? 'h-8 rounded-lg border-line !bg-raised/60 pl-8 pr-11 !text-[12px]'
-              : 'h-8 rounded-lg border-line !bg-raised/60 pl-8 pr-14 !text-[12px]'
-            : isMac
-              ? 'h-9 rounded-lg border-line !bg-raised/60 pl-9 pr-14 !text-[13px]'
-              : 'h-9 rounded-lg border-line !bg-raised/60 pl-9 pr-16 !text-[13px]',
+            ? 'h-8 rounded-lg border-line !bg-raised/60 pl-8 pr-9 !text-[12px]'
+            : 'h-9 rounded-lg border-line !bg-raised/60 pl-9 pr-10 !text-[13px]',
           'placeholder:!text-ink/30 !transition-[border-color,background-color,box-shadow] duration-150',
           'hover:border-line-strong',
           'focus-visible:bg-surface',
@@ -93,15 +94,7 @@ export function SearchInput({
           onClick={() => ref.current?.focus()}
           className="absolute right-2.5 top-1/2 -translate-y-1/2"
         >
-          {isMac ? (
-            // ⌘ 符号在等宽小字号里渲染得很小，单独放大并用无衬线字体显示
-            <Kbd className="flex items-center gap-0.5 text-[11px]">
-              <span className="font-sans text-[12px] leading-none">⌘</span>
-              K
-            </Kbd>
-          ) : (
-            <Kbd className="text-[11px]">Ctrl K</Kbd>
-          )}
+          <Kbd className="text-[11px]">/</Kbd>
         </button>
       )}
     </div>

@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CopyButton } from '@/components/CopyButton'
 import { Icon } from '@/components/Icons'
 import { Markdown } from '@/components/Markdown'
 import type { ChatMessage as ChatMessageModel, ChatToolCall } from './aiChatApi'
@@ -45,10 +46,11 @@ export function ChatMessage({
 
   if (message.role === 'user') {
     return (
-      <div className="flex justify-end">
+      <div className="flex items-end justify-end gap-1">
         <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary/10 px-3.5 py-2 text-[13px] leading-relaxed text-ink">
           {message.content}
         </div>
+        <CopyButton text={message.content ?? ''} />
       </div>
     )
   }
@@ -57,7 +59,7 @@ export function ChatMessage({
     return (
       <ToolResultCard
         title={t('ai.chat.toolResult')}
-        ok
+        ok={message.ok ?? true}
         content={message.content ?? ''}
       />
     )
@@ -65,7 +67,14 @@ export function ChatMessage({
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {message.content?.trim() ? <Markdown>{message.content}</Markdown> : null}
+      {message.content?.trim() ? (
+        <div className="min-w-0">
+          <Markdown>{message.content}</Markdown>
+          <div className="mt-1 flex">
+            <CopyButton text={message.content} />
+          </div>
+        </div>
+      ) : null}
       {message.tool_calls?.map((call) => (
         <ToolCallCard
           key={call.id}
@@ -123,11 +132,18 @@ function ArgumentsBlock({ raw }: { raw: string }) {
     }
   }
   return (
-    <pre
-      className={`mt-1.5 overflow-x-auto px-2 py-1.5 text-[11px] leading-snug ${TERMINAL_BLOCK}`}
-    >
-      {valid ? <JsonPretty value={parsed} depth={0} /> : raw}
-    </pre>
+    <div className="relative mt-1.5">
+      <pre
+        className={`overflow-x-auto px-2 py-1.5 pr-8 text-[11px] leading-snug ${TERMINAL_BLOCK}`}
+      >
+        {valid ? <JsonPretty value={parsed} depth={0} /> : raw}
+      </pre>
+      {/* 终端黑底固定浅色，避免浅色主题下 CopyButton 的 text-faint 深字压暗底 */}
+      <CopyButton
+        text={valid ? JSON.stringify(parsed, null, 2) : raw}
+        className="absolute right-1 top-1 text-[#bbb] hover:bg-white/10 hover:text-white"
+      />
+    </div>
   )
 }
 
@@ -218,11 +234,19 @@ function ToolResultCard({ title, ok, content }: { title: string; ok: boolean; co
         {title}
       </summary>
       {/* 命令结果：与输入同一套终端黑底，失败结果仍靠上方 summary 的红色区分 */}
-      <pre
-        className={`mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words px-2 py-1.5 leading-snug ${TERMINAL_BLOCK}`}
-      >
-        {content}
-      </pre>
+      <div className="relative mt-1">
+        <pre
+          className={`max-h-60 overflow-auto whitespace-pre-wrap break-words px-2 py-1.5 pr-8 leading-snug ${TERMINAL_BLOCK}`}
+        >
+          {content}
+        </pre>
+        {content ? (
+          <CopyButton
+            text={content}
+            className="absolute right-1 top-1 text-[#bbb] hover:bg-white/10 hover:text-white"
+          />
+        ) : null}
+      </div>
     </details>
   )
 }
