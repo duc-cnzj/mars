@@ -221,9 +221,11 @@ export const TopologyNode = memo(function TopologyNode({
           className={`${fillClass} ${strokeClass} shadow-sm`}
           strokeWidth={strokeWidth}
         />
-        {/* kind 图标：左列（对齐 Argo 60px 图标区），根节点放大并强调色 */}
+        {/* kind 图标：左列（对齐 Argo 60px 图标区），根节点放大并强调色。
+            translate 是图标 24 视口左上角，scale 后真实中心 = translate + 12×scale；
+            x 按此反推，保证图标中心落在 x=30，与下方 kind 标签（textAnchor=middle x=30）同一竖向中线 */}
         <g
-          transform={`translate(30 ${isRoot ? 10 : 13}) scale(${isRoot ? 1.05 : 0.8})`}
+          transform={`translate(${30 - 12 * (isRoot ? 1.05 : 0.8)} ${isRoot ? 10 : 13}) scale(${isRoot ? 1.05 : 0.8})`}
           className={isRoot ? 'text-primary' : 'text-faint'}
           pointerEvents="none"
         >

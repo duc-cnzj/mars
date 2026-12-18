@@ -482,7 +482,7 @@ export function CommandPalette({
         // 命令面板固定最高层且遮罩随内容抬升：盖过打开中的可拖拽弹窗/主题菜单等所有浮层
         raiseOverlay
         style={{ zIndex: COMMAND_PALETTE_Z }}
-        className="top-[18%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
+        className="top-[18%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-2xl"
         aria-label={t('command.title')}
       >
         <DialogTitle className="sr-only">{t('command.title')}</DialogTitle>

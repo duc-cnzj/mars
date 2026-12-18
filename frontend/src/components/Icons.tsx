@@ -96,6 +96,7 @@ export type IconName =
   | 'upload'
   | 'eye'
   | 'eye-off'
+  | 'keyboard'
 
 const paths: Record<IconName, ReactNode> = {
   grid: (
@@ -521,6 +522,15 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
       <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
       <line x1="2" x2="22" y1="2" y2="22" />
+    </>
+  ),
+  // lucide keyboard 同款：键盘（快捷键面板头）
+  keyboard: (
+    <>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01" />
+      <path d="M8 12h.01M12 12h.01M16 12h.01" />
+      <path d="M7 16h10" />
     </>
   ),
   // lucide grip-vertical 同款：竖向拖拽把手（六圆点填实，与 more 同风格）

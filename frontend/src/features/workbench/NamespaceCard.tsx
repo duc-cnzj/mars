@@ -243,14 +243,12 @@ export function NamespaceCard({
           <div className="flex items-center justify-between gap-2">
             {/* 左组：title + 私有 包一个 div（天然宽度，不 flex-1 撑宽，私有紧贴名称）；操作簇由 justify-between 推到最右 */}
             <div className="flex min-w-0 items-center gap-2">
-              {/* 双击标题保留整选+复制快捷方式；复制图标给触屏/移动端可达入口，
-                  截断全文走统一 Tooltip（TruncatedText）而非原生 title */}
+              {/* 双击标题保留整选+复制快捷方式；截断全文走统一 Tooltip（TruncatedText）而非原生 title */}
               <TruncatedText
                 text={ns.name}
                 className="min-w-0 text-[14px] font-bold text-ink"
                 onDoubleClick={copyOnDoubleClick(ns.name, 'workbench.copyName')}
               />
-              <CopyButton text={ns.name} />
               {ns.private && <Tag tone="accent" className="shrink-0">{t('workbench.private')}</Tag>}
             </div>
             {/* 右组贴最右，紧凑图标簇（gap-0 无间距）。拖拽手柄（关注 Tab）插在最左端，与关注星同一交互样式；

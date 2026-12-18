@@ -74,6 +74,7 @@ export default {
   },
   shortcuts: {
     title: 'Keyboard shortcuts',
+    subtitle: 'Keyboard shortcuts for common actions',
     open: 'View shortcuts',
     palette: 'Open command palette',
     pageSearch: 'Focus page search',

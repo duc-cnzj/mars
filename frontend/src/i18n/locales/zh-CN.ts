@@ -75,6 +75,7 @@ export default {
   },
   shortcuts: {
     title: '快捷键',
+    subtitle: '常用操作的键盘快捷方式',
     open: '查看快捷键',
     palette: '打开命令面板',
     pageSearch: '聚焦当前页搜索',
