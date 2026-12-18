@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/lib/toast'
 import { selectAllOnDoubleClick } from '@/lib/selection'
@@ -90,6 +90,8 @@ export function ProjectDetailModal({
   const { available: aiAvailable, open: openAI } = useAIEntry()
   const [detail, setDetail] = useState<ProjectModel | null>(null)
   const [loading, setLoading] = useState(false)
+  /** 详情请求序号：关闭/重开/连续刷新时只接受最后一次请求，晚到响应不覆盖新状态或提前复位 loading */
+  const reloadSeqRef = useRef(0)
   // 初始 tab 直接按列表项状态定（与下方「打开即同步默认 Tab」的 open effect 同源）：
   // 避免先渲染默认 tab 再靠 effect 切换造成闪跳/重复挂载。
   const [tab, setTab] = useState<TabKey>(() =>
@@ -101,20 +103,23 @@ export function ProjectDetailModal({
   /** 重拉项目最新详情：打开弹窗/部署完成/配置刷新共用。返回最新详情供调用方复用，
    *  失败就地提示并返回 null（调用方无需重复处理错误） */
   const reload = async (): Promise<ProjectModel | null> => {
+    const seq = ++reloadSeqRef.current
     setLoading(true)
     try {
       const { data, error } = await api.GET(API.projectsDetail, {
         params: { path: { id: project.id } },
       })
+      if (seq !== reloadSeqRef.current) return null
       if (error) throw new Error(error.message ?? String(error))
       if (!data?.item) return null
       setDetail(data.item)
       return data.item
     } catch (e) {
+      if (seq !== reloadSeqRef.current) return null
       toast.error(e instanceof Error ? e.message : String(e))
       return null
     } finally {
-      setLoading(false)
+      if (seq === reloadSeqRef.current) setLoading(false)
     }
   }
 
@@ -130,7 +135,9 @@ export function ProjectDetailModal({
       setTab(resolveInitialTab(canOperate))
       void reload()
     } else {
+      reloadSeqRef.current++ // 关弹窗即失效在途详情请求，晚到响应不再写回已关闭的弹窗
       setDetail(null)
+      setLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project.id])

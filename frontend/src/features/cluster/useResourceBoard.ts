@@ -46,6 +46,8 @@ export function useResourceBoard() {
   const [lastUpdate, setLastUpdate] = useState<Date>(() => new Date())
   // 手动刷新中：刷新按钮转圈 + 禁用，避免连点
   const [refreshing, setRefreshing] = useState(false)
+  /** 用户操作请求序号：旧 user 请求的 finally 不得提前摘掉新 user 请求的遮罩（轮询不计入） */
+  const userReqSeqRef = useRef(0)
   // 用户操作重取中（手动刷新 / topSort 维度切换）：内容区遮罩 loading。轮询不置位——否则每 45s
   // 周期刷新会遮罩闪屏，用户操作才显示「正在拉新数据」的反馈。
   const [refetching, setRefetching] = useState(false)
@@ -58,6 +60,7 @@ export function useResourceBoard() {
    * refetching——避免每 45s 轮询遮罩闪屏。
    */
   const fetchSnapshot = useCallback(async (mode: 'poll' | 'user' = 'poll'): Promise<boolean> => {
+    const userSeq = mode === 'user' ? ++userReqSeqRef.current : 0
     if (mode === 'user') setRefetching(true)
     try {
       const { data, error } = await api.GET(API.adminBoard, {
@@ -105,8 +108,9 @@ export function useResourceBoard() {
       // 轮询失败静默：看板保持上一帧快照，避免闪断刷屏；下次成功自动恢复
       return false
     } finally {
-      // 用户操作重取结束（成功/失败/早退统一清理）：轮询 mode='poll' 不触碰 refetching
-      if (mode === 'user') setRefetching(false)
+      // 用户操作重取结束（成功/失败/早退统一清理）：轮询 mode='poll' 不触碰 refetching；
+      // 仅最后一次 user 请求可摘遮罩，旧 user 请求晚到的 finally 不得提前清掉新请求的 refetching
+      if (mode === 'user' && userSeq === userReqSeqRef.current) setRefetching(false)
     }
   }, [topSort])
 

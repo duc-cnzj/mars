@@ -119,6 +119,10 @@ export function AIChatComposer({
       value={draft}
       onChange={(e) => {
         const { value } = e.target
+        // 手动改字即退出历史回溯：否则旧游标仍生效，后续 ↑/↓ 会按旧位置跳转，
+        // 并用旧暂存草稿覆盖刚编辑的内容（编辑被静默丢失）
+        historyCursorRef.current = -1
+        stashedDraftRef.current = ''
         onDraftChange(value)
         // selectionStart 在某些合成事件里缺失：回退到末尾，仍能正确解析光标前的 @。
         const caret =

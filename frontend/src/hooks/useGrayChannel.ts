@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { safeDecodeURIComponent } from '@/lib/uri'
 
 /**
  * 灰度发布通道——底栏「抢先体验」标记的唯一判据。
@@ -54,21 +55,12 @@ const emit = () => {
   for (const l of listeners) l()
 }
 
-/** 解码 cookie 值：损坏的百分号编码退化为原值，避免渲染期 getSnapshot 抛 URIError 导致整页崩溃 */
-function decodeCookieValue(raw: string): string {
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
-  }
-}
-
-/** 从 document.cookie 取指定 cookie 的值，不存在返回 null（同名只取第一个，与浏览器行为一致） */
+/** 从 document.cookie 取指定 cookie 的值，不存在返回 null（同名只取第一个，与浏览器行为一致）。 */
 function readCookie(name: string): string | null {
   for (const part of document.cookie.split(';')) {
     const eq = part.indexOf('=')
     if (eq < 0) continue
-    if (part.slice(0, eq).trim() === name) return decodeCookieValue(part.slice(eq + 1).trim())
+    if (part.slice(0, eq).trim() === name) return safeDecodeURIComponent(part.slice(eq + 1).trim())
   }
   return null
 }

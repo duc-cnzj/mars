@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 import { formatDateTime } from '@/lib/format'
+import { safeDecodeURIComponent } from '@/lib/uri'
 import { humanizeDateTime } from '@/lib/humanizeDateTime'
 import type {
   components,
@@ -182,6 +183,8 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
   const [deletingFile, setDeletingFile] = useState(false)
   /** 记录请求守卫：自增序号，只接受最后一次发起的结果；过期响应（慢请求晚到/已关弹窗）直接丢弃，防止覆盖新数据或提前掐断 loading */
   const recordSeqRef = useRef(0)
+  /** 改动 diff 请求守卫：连续点不同行的「查看改动」或关闭 diff 弹窗后，旧响应不得覆盖/重开弹窗 */
+  const diffSeqRef = useRef(0)
 
   const fetchList = useCallback(
     async (p: number, act: ActionType[], kw: string, append: boolean) => {
@@ -344,8 +347,10 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
   }
 
   const viewDiff = async (id: number) => {
+    const seq = ++diffSeqRef.current
     try {
       const { data, error } = await api.GET(API.eventsDetail, { params: { path: { id } } })
+      if (seq !== diffSeqRef.current) return
       if (error) throw new Error(error.message ?? String(error))
       if (!data?.item) return
       setDiff({
@@ -356,6 +361,7 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
         new: data.item.new ?? '',
       })
     } catch (e) {
+      if (seq !== diffSeqRef.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     }
   }
@@ -425,7 +431,7 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
       const ext = cd?.match(/filename\*=(?:UTF-8|utf-8)''([^;]+)/)
       const plain = cd?.match(/filename="?([^";]+)"?/i)
       a.download = ext?.[1]
-        ? decodeURIComponent(ext[1])
+        ? safeDecodeURIComponent(ext[1])
         : (plain?.[1] ?? `file-${fileId}`)
       a.click()
       // 延迟 revoke（对齐 Repos 导出同款 1s 兜底）：立即 revoke 在 Firefox 等可能中断下载
@@ -692,7 +698,10 @@ export function Events({ adminView = false }: { adminView?: boolean }) {
       {/* 改动 diff */}
       <DiffModal
         open={diff.open}
-        onClose={() => setDiff((d) => ({ ...d, open: false }))}
+        onClose={() => {
+          diffSeqRef.current++ // 关弹窗即失效在途 diff 请求，晚到响应不得再打开弹窗
+          setDiff((d) => ({ ...d, open: false }))
+        }}
         username={diff.username}
         message={diff.message}
         oldText={diff.old}

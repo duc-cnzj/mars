@@ -124,29 +124,39 @@ export function HibernateWindowManager() {
   const [configSaving, setConfigSaving] = useState(false)
   /** 配置弹窗请求序号：快速切换/关闭时丢弃旧请求的晚到响应，防止异步失败关掉新弹窗 */
   const configSeqRef = useRef(0)
+  /** 列表请求序号：首屏/刷新/增删回刷并发时只接受最后一次响应，旧响应不得覆盖新列表或提前复位 loading/refreshing */
+  const listSeqRef = useRef(0)
 
-  const fetchList = useCallback(async () => {
+  /** 拉取列表；返回本次请求是否仍是最新（过期请求返回 false，调用方据此不复位自身状态） */
+  const fetchList = useCallback(async (): Promise<boolean> => {
+    const seq = ++listSeqRef.current
     try {
       const { data, error } = await api.GET(API.hibernateWindows)
+      if (seq !== listSeqRef.current) return false
       if (error) throw new Error(error.message ?? String(error))
       setItems(data?.items ?? [])
       setError('')
+      setLoading(false)
+      return true
     } catch (e) {
+      if (seq !== listSeqRef.current) return false
       const msg = e instanceof Error ? e.message : String(e)
       // 列表为空（首屏）→ 就地错误态 + 重试；已有数据（刷新）→ 仅 toast，不清空已有内容
       if (itemsRef.current.length === 0) setError(msg)
       else toast.error(msg)
+      setLoading(false)
+      return true
     }
   }, [])
 
   useEffect(() => {
-    void fetchList().finally(() => setLoading(false))
+    void fetchList()
   }, [fetchList])
 
   const refresh = async () => {
     setRefreshing(true)
-    await fetchList()
-    setRefreshing(false)
+    const latest = await fetchList()
+    if (latest) setRefreshing(false)
   }
 
   const openCreate = () => setDraft({ ...EMPTY_DRAFT })
@@ -262,6 +272,14 @@ export function HibernateWindowManager() {
     }
   }
 
+  /** 关闭配置弹窗：作废在途候选仓库请求并复位 loading；保存进行中禁止关闭 */
+  const closeConfig = () => {
+    if (configSaving) return
+    configSeqRef.current++
+    setConfigLoading(false)
+    setConfigTarget(null)
+  }
+
   // 保存引用集合：PUT body.repoIds 为目标集合（集合语义，缺则加入、多则移除）。
   // 后端 400（仓库未配休眠段、或移除会让某启用仓库失去最后一个窗）走原始消息 toast。
   const saveConfig = async () => {
@@ -324,7 +342,7 @@ export function HibernateWindowManager() {
                   size="sm"
                   onClick={() => {
                     setLoading(true)
-                    void fetchList().finally(() => setLoading(false))
+                    void fetchList()
                   }}
                 >
                   <Icon name="refresh" className="size-3.5" />
@@ -480,10 +498,7 @@ export function HibernateWindowManager() {
       </Dialog>
 
       {/* 一键配置引用仓库弹窗：把一个时间窗配置到多个仓库（集合语义：勾选=引用） */}
-      <Dialog
-        open={configTarget != null}
-        onOpenChange={(o) => !o && !configSaving && setConfigTarget(null)}
-      >
+      <Dialog open={configTarget != null} onOpenChange={(o) => !o && closeConfig()}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -511,7 +526,7 @@ export function HibernateWindowManager() {
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" disabled={configSaving} onClick={() => setConfigTarget(null)}>
+            <Button variant="outline" disabled={configSaving} onClick={closeConfig}>
               {t('common.cancel')}
             </Button>
             <Button

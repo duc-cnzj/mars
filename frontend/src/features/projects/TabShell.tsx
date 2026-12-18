@@ -31,6 +31,7 @@ import { PodMetrics } from './PodMetrics'
 import { PodStateTag } from './PodStateTag'
 import { IS_WINDOWS, isWindowsCtrlCCopy } from './terminalCopy'
 import { shortContainerName } from '@/lib/shortContainerName'
+import { safeDecodeURIComponent } from '@/lib/uri'
 
 type StateContainer = components['schemas']['types.StateContainer']
 type NPC = { namespace: string; pod: string; container: string }
@@ -93,7 +94,8 @@ export function TabShell({
     containerSize: number
     weights: number[]
   } | null>(null)
-  const handlersRef = useRef<{ move: (e: PointerEvent) => void; up: (e: PointerEvent) => void } | null>(null)
+  const handlersRef = useRef<((refit: boolean) => void) | null>(null)
+  const reloadSeqRef = useRef(0)
   const hasConnectedRef = useRef(false)
   // 目标容器同步镜像：供事件回调里读最新值，避免闭包陈旧
   const targetRef = useRef<NPC | null>(null)
@@ -130,14 +132,20 @@ export function TabShell({
   )
 
   const reload = useCallback(() => {
+    const seq = ++reloadSeqRef.current
     setLoading(true)
     api
       .GET(API.projectsContainers, { params: { path: { id: projectId } } })
-      .then(({ data }) => setContainers(data?.items ?? []))
+      .then(({ data }) => {
+        if (seq !== reloadSeqRef.current) return
+        setContainers(data?.items ?? [])
+      })
       .catch(() => {
         /* 网络异常保留上次容器列表，loading 由 finally 复位 */
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (seq === reloadSeqRef.current) setLoading(false)
+      })
   }, [projectId])
 
   useEffect(() => {
@@ -251,6 +259,8 @@ export function TabShell({
     if (containerSize <= 0) return
     e.preventDefault()
     e.stopPropagation()
+    // 上一轮拖拽若未正常收尾（丢 pointerup 等），先清掉残留监听，避免旧 move 与新拖拽叠加
+    handlersRef.current?.(false)
     dragRef.current = {
       axis,
       start: axis === 'col' ? e.clientX : e.clientY,
@@ -270,25 +280,30 @@ export function TabShell({
       if (d.axis === 'col') setColWeights(next)
       else setRowWeights(next)
     }
-    const up = () => {
+    let finished = false
+    const stop = (refit: boolean) => {
+      if (finished) return
+      finished = true
       dragRef.current = null
       window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
       handlersRef.current = null
-      setResizeRev((r) => r + 1) // 拖拽结束 → 各终端 refit
+      if (refit) setResizeRev((r) => r + 1) // 拖拽结束 → 各终端 refit
     }
-    handlersRef.current = { move, up }
+    const end = () => stop(true)
+    handlersRef.current = stop
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
+    window.addEventListener('pointerup', end)
+    // pointercancel（触摸被系统接管/指针丢失/浏览器中断）不会触发 pointerup：
+    // 不监听会留下永不清理的 move 监听与卡住的拖拽态
+    window.addEventListener('pointercancel', end)
   }
 
-  // 卸载时清理可能残留的拖拽监听
+  // 卸载时清理可能残留的拖拽监听（只清监听，不在已卸载组件上 setState）
   useEffect(
     () => () => {
-      if (handlersRef.current) {
-        window.removeEventListener('pointermove', handlersRef.current.move)
-        window.removeEventListener('pointerup', handlersRef.current.up)
-      }
+      handlersRef.current?.(false)
     },
     [],
   )
@@ -377,7 +392,7 @@ export function TabShell({
       const cd = res.headers.get('Content-Disposition') ?? ''
       const encoded = /filename\*=utf-8''([^;]+)/.exec(cd)?.[1]
       const plain = /filename="?([^";]+)"?/.exec(cd)?.[1]
-      const name = decodeURIComponent(encoded ?? plain ?? '') || path.split('/').pop() || 'download'
+      const name = safeDecodeURIComponent(encoded ?? plain ?? '') || path.split('/').pop() || 'download'
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url

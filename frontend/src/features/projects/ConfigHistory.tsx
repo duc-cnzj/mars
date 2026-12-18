@@ -48,19 +48,24 @@ export function ConfigHistory({
   const [items, setItems] = useState<ChangelogModel[]>([])
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState<number | null>(null)
+  /** 历史请求序号：关闭弹窗/重复打开时旧响应不得回填或提前复位 loading */
+  const reqSeqRef = useRef(0)
 
   const fetchHistory = async () => {
+    const seq = ++reqSeqRef.current
     setLoading(true)
     try {
       const { data, error } = await api.POST(API.changelogsFindLast, {
         body: { projectId, onlyChanged: true },
       })
+      if (seq !== reqSeqRef.current) return
       if (error) throw new Error(error.message ?? String(error))
       setItems(data?.items ?? [])
     } catch (e) {
+      if (seq !== reqSeqRef.current) return
       toast.error(e instanceof Error ? e.message : String(e))
     } finally {
-      setLoading(false)
+      if (seq === reqSeqRef.current) setLoading(false)
     }
   }
 
@@ -68,6 +73,15 @@ export function ConfigHistory({
     if (open) void fetchHistory()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  /** 关闭弹窗：作废在途请求并复位 loading，避免晚到响应回填旧内容 */
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      reqSeqRef.current++
+      setLoading(false)
+    }
+    setOpen(next)
+  }
 
   return (
     <>
@@ -78,7 +92,7 @@ export function ConfigHistory({
         {t('project.configHistory')}
       </Button>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
         {/* 宽度加到 5xl（768→1024px）：展开版本后是左右分屏 diff，3xl 下每列仅约 350px，
             长行反复折行；5xl 与宿主项目详情弹窗（ProjectDetailModal 同用 5xl）等宽，观感连续 */}
         <DialogContent className="sm:max-w-5xl" style={{ zIndex: z }}>
