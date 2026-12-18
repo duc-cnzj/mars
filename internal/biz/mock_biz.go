@@ -1463,21 +1463,6 @@ func (mr *MockNamespaceBizMockRecorder) Show(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Show", reflect.TypeOf((*MockNamespaceBiz)(nil).Show), ctx, id)
 }
 
-// SyncMembers mocks base method.
-func (m *MockNamespaceBiz) SyncMembers(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SyncMembers", ctx, namespaceID, memberEmails)
-	ret0, _ := ret[0].(*Namespace)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// SyncMembers indicates an expected call of SyncMembers.
-func (mr *MockNamespaceBizMockRecorder) SyncMembers(ctx, namespaceID, memberEmails any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SyncMembers", reflect.TypeOf((*MockNamespaceBiz)(nil).SyncMembers), ctx, namespaceID, memberEmails)
-}
-
 // Transfer mocks base method.
 func (m *MockNamespaceBiz) Transfer(ctx context.Context, id int, email string) (*Namespace, error) {
 	m.ctrl.T.Helper()

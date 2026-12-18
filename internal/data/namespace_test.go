@@ -647,34 +647,6 @@ func TestNamespace_GetImagePullSecrets(t *testing.T) {
 	assert.Len(t, ns.GetImagePullSecrets(), 2)
 }
 
-func Test_namespaceRepo_SyncMembers(t *testing.T) {
-	m := gomock.NewController(t)
-	defer m.Finish()
-	entdb, _ := NewSqliteDB()
-	defer entdb.Close()
-	repo := NewNamespaceRepo(NewDataImpl(&NewDataParams{
-		Cfg: &config.Config{
-			NsPrefix: "abc-",
-		},
-		DB: entdb,
-	}))
-	ns := createNamespace(entdb)
-	ns.Update().SetPrivate(true).SaveX(context.TODO())
-
-	res, err := repo.SyncMembers(context.TODO(), ns.ID, []string{"a", "b"})
-	assert.Nil(t, err)
-	assert.Len(t, res.Members, 2)
-
-	res, err = repo.SyncMembers(context.TODO(), ns.ID, []string{"c"})
-	assert.Nil(t, err)
-	assert.Len(t, res.Members, 1)
-	assert.Equal(t, "c", res.Members[0].Email)
-
-	res, err = repo.SyncMembers(context.TODO(), ns.ID, []string{})
-	assert.Nil(t, err)
-	assert.Len(t, res.Members, 0)
-}
-
 func Test_namespaceRepo_UpdatePrivate(t *testing.T) {
 	m := gomock.NewController(t)
 	defer m.Finish()
@@ -689,8 +661,8 @@ func Test_namespaceRepo_UpdatePrivate(t *testing.T) {
 	ns := createNamespace(entdb)
 	ns.Update().SetPrivate(true).SaveX(context.TODO())
 
-	res, _ := repo.SyncMembers(context.TODO(), ns.ID, []string{"a", "b"})
-	assert.Len(t, res.Members, 2)
+	entdb.Member.Create().SetEmail("a").SetNamespaceID(ns.ID).SaveX(context.TODO())
+	entdb.Member.Create().SetEmail("b").SetNamespaceID(ns.ID).SaveX(context.TODO())
 
 	private, err := repo.UpdatePrivate(context.TODO(), ns.ID, false)
 	assert.Nil(t, err)
@@ -1206,22 +1178,10 @@ func TestNamespaceRepo_ErrorBranches(t *testing.T) {
 		assert.Error(t, err)
 	})
 
-	t.Run("SyncMembers WithTx error", func(t *testing.T) {
-		_, err := repo.SyncMembers(ctx, 1, []string{"a"})
-		assert.Error(t, err)
-	})
-
 	t.Run("UpdatePrivate WithTx error", func(t *testing.T) {
 		_, err := repo.UpdatePrivate(ctx, 1, false)
 		assert.Error(t, err)
 	})
-}
-
-// TestNamespaceRepo_SyncMembers_MissingNamespace 覆盖 tx 内查询不存在的 namespace 报错。
-func TestNamespaceRepo_SyncMembers_MissingNamespace(t *testing.T) {
-	repo, _ := newNsRepo(t)
-	_, err := repo.SyncMembers(context.TODO(), 999999, []string{"a"})
-	assert.Error(t, err)
 }
 
 // TestNamespaceRepo_UpdatePrivate_MissingNamespace 覆盖 tx 内 Get 不存在的 namespace 报错。
@@ -1261,40 +1221,6 @@ func TestNamespaceRepo_Transfer_SaveError(t *testing.T) {
 	fd.Arm()
 	_, err := repo.Transfer(ctx, ns.ID, "new@x")
 	assert.Error(t, err)
-}
-
-// TestNamespaceRepo_SyncMembers_InternalErrors 覆盖事务内错误分支。
-// SQL 序列（del=[a], add=[c]，两段都真实执行）：
-//
-//	Q1 First(namespace) → Q2 WithMembers → Q3 CreateBulk INSERT(RETURNING)
-//	→ E1 DELETE members（软删，限定 namespace+email）
-//
-// qAfter=2 → 第 3 条查询（CreateBulk）；eAfter=0 → 第 1 条写入（成员删除）。
-func TestNamespaceRepo_SyncMembers_InternalErrors(t *testing.T) {
-	ctx := context.TODO()
-
-	// setup 建 ns + 成员 a；SyncMembers 换成 c → del=[a], add=[c]。
-	setup := func(t *testing.T, repo *namespaceRepo) int {
-		ns := repo.data.DB().Namespace.Create().SetName("sm-fail").SetCreatorEmail("o@x").SaveX(ctx)
-		repo.data.DB().Member.Create().SetEmail("a@x").SetNamespaceID(ns.ID).SaveX(ctx)
-		return ns.ID
-	}
-
-	t.Run("CreateBulk query error", func(t *testing.T) {
-		repo, fd := newNsFault(t, 2, -1)
-		id := setup(t, repo)
-		fd.Arm()
-		_, err := repo.SyncMembers(ctx, id, []string{"c@x"})
-		assert.Error(t, err)
-	})
-
-	t.Run("MemberDelete exec error", func(t *testing.T) {
-		repo, fd := newNsFault(t, -1, 0)
-		id := setup(t, repo)
-		fd.Arm()
-		_, err := repo.SyncMembers(ctx, id, []string{"c@x"})
-		assert.Error(t, err)
-	})
 }
 
 // TestNamespaceRepo_UpdatePrivate_MemberDeleteError 覆盖私有转公开时删除成员失败的错误分支
@@ -1442,7 +1368,7 @@ func Test_namespaceRepo_UpdateConfig_PrivateFalseWithEmails(t *testing.T) {
 	assert.Equal(t, "new@x.y", got[0].Email)
 }
 
-// Test_namespaceRepo_UpdateConfig_EmailsEmptyClears 覆盖 Emails 非 nil 空切片 → 成员清空（对齐 SyncMembers 空名单）。
+// Test_namespaceRepo_UpdateConfig_EmailsEmptyClears 覆盖 Emails 非 nil 空切片 → 成员清空。
 func Test_namespaceRepo_UpdateConfig_EmailsEmptyClears(t *testing.T) {
 	repo, entdb := newNsRepo(t)
 	ns := entdb.Namespace.Create().SetName("empty-ns").SetCreatorEmail("me@x.y").SetPrivate(true).SaveX(context.TODO())

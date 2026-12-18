@@ -1067,23 +1067,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/namespaces/sync_members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 修改空间的成员 */
-        post: operations["Namespace_SyncMembers"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/namespaces/transfer": {
         parameters: {
             query?: never;
@@ -2216,14 +2199,6 @@ export interface components {
             item: components["schemas"]["types.NamespaceModel"];
         };
         "namespace.ShowResponse": {
-            item: components["schemas"]["types.NamespaceModel"];
-        };
-        "namespace.SyncMembersRequest": {
-            /** Format: int32 */
-            id: number;
-            emails?: string[];
-        };
-        "namespace.SyncMembersResponse": {
             item: components["schemas"]["types.NamespaceModel"];
         };
         "namespace.TransferRequest": {
@@ -5028,39 +5003,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["namespace.FavoriteSortResponse"];
-                };
-            };
-            /** @description Default error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["google.rpc.Status"];
-                };
-            };
-        };
-    };
-    Namespace_SyncMembers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["namespace.SyncMembersRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["namespace.SyncMembersResponse"];
                 };
             };
             /** @description Default error response */

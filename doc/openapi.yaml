@@ -4,7 +4,7 @@
 openapi: 3.0.3
 info:
     title: mars api.
-    version: v6.5.4
+    version: v6.5.5
 paths:
     /api/access_tokens:
         get:
@@ -1908,31 +1908,6 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/namespace.FavoriteSortResponse'
-                default:
-                    description: Default error response
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/google.rpc.Status'
-    /api/namespaces/sync_members:
-        post:
-            tags:
-                - Namespace
-            summary: 修改空间的成员
-            operationId: Namespace_SyncMembers
-            requestBody:
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/namespace.SyncMembersRequest'
-                required: true
-            responses:
-                "200":
-                    description: OK
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/namespace.SyncMembersResponse'
                 default:
                     description: Default error response
                     content:
@@ -3892,23 +3867,6 @@ components:
                 item:
                     $ref: '#/components/schemas/types.NamespaceModel'
         namespace.ShowResponse:
-            type: object
-            properties:
-                item:
-                    $ref: '#/components/schemas/types.NamespaceModel'
-        namespace.SyncMembersRequest:
-            required:
-                - id
-            type: object
-            properties:
-                id:
-                    type: integer
-                    format: int32
-                emails:
-                    type: array
-                    items:
-                        type: string
-        namespace.SyncMembersResponse:
             type: object
             properties:
                 item:

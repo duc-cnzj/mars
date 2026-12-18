@@ -36,15 +36,6 @@ func (s *NamespaceSvc) UpdatePrivate(ctx context.Context, req *namespace.UpdateP
 	return &out, nil
 }
 
-// SyncMembers POST /api/namespaces/sync_members。
-func (s *NamespaceSvc) SyncMembers(ctx context.Context, req *namespace.SyncMembersRequest) (*namespace.SyncMembersResponse, error) {
-	var out namespace.SyncMembersResponse
-	if err := s.C.Do(ctx, http.MethodPost, "/api/namespaces/sync_members", req, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
 // UpdateConfig POST /api/namespaces/update_config。
 func (s *NamespaceSvc) UpdateConfig(ctx context.Context, req *namespace.UpdateConfigRequest) (*namespace.UpdateConfigResponse, error) {
 	var out namespace.UpdateConfigResponse

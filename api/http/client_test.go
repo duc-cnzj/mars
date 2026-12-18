@@ -474,7 +474,7 @@ func Test_encodeQuery(t *testing.T) {
 		t.Errorf("zero-skip = %q", got)
 	}
 	// repeated 展开为 a=v1&a=v2，@ 被百分号转义（字段顺序不保证，做包含断言）
-	got := encodeQuery(&namespace.SyncMembersRequest{
+	got := encodeQuery(&namespace.UpdateConfigRequest{
 		Id:     3,
 		Emails: []string{"a@x.com", "b@x.com"},
 	})

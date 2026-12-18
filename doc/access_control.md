@@ -99,7 +99,7 @@
 | 服务 | 方法 | 权限 | 依据 |
 |---|---|---|---|
 | namespace | Show | 🛡️ `RequireNamespaceAccessByID` | namespace.go:272 |
-| namespace | Transfer / Delete / UpdatePrivate / SyncMembers / UpdateConfig | 🏠 `RequireNamespaceOwner` | `showNsAndCheckOwner` namespace.go:95；UpdateConfig 调用点 :501 |
+| namespace | Transfer / Delete / UpdatePrivate / UpdateConfig | 🏠 `RequireNamespaceOwner` | `showNsAndCheckOwner` namespace.go:95；UpdateConfig 调用点 :501 |
 | namespace | List / Create / IsExists | 🔑 | List 按 user 过滤；IsExists 私有空间视同不存在；Create+IgnoreIfExists 命中无权访问空间返 403（namespace.go:246） |
 | namespace | Favorite | 🛡️ `RequireNamespaceAccessByID` | namespace.go:398（缺此校验会退化成空间存在性预言机，见下） |
 | namespace | FavoriteSort | 🔑 登录即可（仅调整本人关注排序，无资源级校验） | namespace.go:425 |
@@ -151,7 +151,7 @@
 ## 6. 审计观察（蓝军视角）
 
 ### 6.1 namespace.UpdateDesc —— 越权改写面（潜在缺口）
-`UpdateDesc` 改任意命名空间描述（含私有空间）无需 owner/访问校验，与 Transfer/Delete/UpdatePrivate/SyncMembers/UpdateConfig 五个 owner 变更入口的收口不一致。若描述承载敏感信息，即构成越权改写。**建议**：统一走 `showNsAndCheckOwner`。
+`UpdateDesc` 改任意命名空间描述（含私有空间）无需 owner/访问校验，与 Transfer/Delete/UpdatePrivate/UpdateConfig 四个 owner 变更入口的收口不一致。若描述承载敏感信息，即构成越权改写。**建议**：统一走 `showNsAndCheckOwner`。
 
 ### 6.2 project.Apply/WebApply/WebApplyByName —— 部署门槛 = 命名空间访问控制
 三个部署入口（`Apply`、`WebApply`、`WebApplyByName`）最终共用 `deploy/apply.go:62` 的同一道命名空间门卫 `RequireNamespaceAccessByID`：私有空间**任何成员**都可发起部署（helm 安装/资源变更）。`WebApplyByName` 在进入编排前还会先走 `RequireNamespaceAccessByName`（`project.go:234`）。部署是高风险副作用，如需收紧为 owner/admin，把 `apply.go:62` 的判定换成 owner 判定即可三入口同时生效。

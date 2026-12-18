@@ -843,40 +843,6 @@ func Test_namespaceSvc_List_EnrichesNestedProjects(t *testing.T) {
 	}
 }
 
-func Test_namespaceSvc_SyncMembers(t *testing.T) {
-	svc, mocks := newNamespaceSvcWithMocks(t)
-	nsRepo := mocks.nsRepo
-	eventRepo := mocks.eventRepo
-
-	nsRepo.EXPECT().Show(gomock.Any(), 1).Return(&biz.Namespace{CreatorEmail: "other@email.com"}, nil)
-	_, err := svc.SyncMembers(newOtherUserCtx(), &namespace.SyncMembersRequest{
-		Id:     1,
-		Emails: []string{"a"},
-	})
-	assert.Error(t, err)
-
-	nsRepo.EXPECT().SyncMembers(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("x"))
-
-	nsRepo.EXPECT().Show(gomock.Any(), gomock.Any()).Return(&biz.Namespace{CreatorEmail: "user@mars.com"}, nil)
-	ns, err := svc.SyncMembers(newOtherUserCtx(), &namespace.SyncMembersRequest{
-		Id:     1,
-		Emails: []string{"a"},
-	})
-	assert.Equal(t, "x", err.Error())
-	assert.Nil(t, ns)
-
-	nsRepo.EXPECT().SyncMembers(gomock.Any(), gomock.Any(), gomock.Any()).Return(&biz.Namespace{}, nil)
-
-	nsRepo.EXPECT().Show(gomock.Any(), gomock.Any()).Return(&biz.Namespace{CreatorEmail: "user@mars.com"}, nil)
-	eventRepo.EXPECT().AuditLogWithChange(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any())
-	ns, err = svc.SyncMembers(newOtherUserCtx(), &namespace.SyncMembersRequest{
-		Id:     1,
-		Emails: []string{"a"},
-	})
-	assert.NotNil(t, ns)
-	assert.Nil(t, err)
-}
-
 func Test_namespaceSvc_UpdatePrivate(t *testing.T) {
 	svc, mocks := newNamespaceSvcWithMocks(t)
 	nsRepo := mocks.nsRepo
@@ -1242,17 +1208,6 @@ func TestNamespaceSvc_UpdatePrivate_ShowError(t *testing.T) {
 	assert.Nil(t, res)
 }
 
-func TestNamespaceSvc_SyncMembers_ShowError(t *testing.T) {
-	svc, mocks := newNamespaceSvcWithMocks(t)
-	nsRepo := mocks.nsRepo
-
-	nsRepo.EXPECT().Show(gomock.Any(), 1).Return(nil, errors.New("x"))
-
-	res, err := svc.SyncMembers(newAdminUserCtx(), &namespace.SyncMembersRequest{Id: 1, Emails: []string{"a"}})
-	assert.NotNil(t, err)
-	assert.Nil(t, res)
-}
-
 // namespaceSvcMocks 聚合 namespaceSvc 的全部下游 mock，由 newNamespaceSvcWithMocks 统一构造。
 type namespaceSvcMocks struct {
 	ctrl       *gomock.Controller
@@ -1502,7 +1457,6 @@ func Test_namespaceSvc_Authorize(t *testing.T) {
 	for _, m := range []string{
 		namespace.Namespace_List_FullMethodName,
 		namespace.Namespace_UpdatePrivate_FullMethodName,
-		namespace.Namespace_SyncMembers_FullMethodName,
 		namespace.Namespace_UpdateConfig_FullMethodName,
 		namespace.Namespace_Create_FullMethodName,
 		namespace.Namespace_Show_FullMethodName,

@@ -65,8 +65,6 @@ type NamespaceBiz interface {
 	Favorite(ctx context.Context, input *FavoriteNamespaceInput) error
 	// FavoriteSort 校验输入后把 firstID 移动到 secondID 位置。
 	FavoriteSort(ctx context.Context, input *FavoriteSortNamespaceInput) error
-	// SyncMembers 校验 id 后同步成员列表。
-	SyncMembers(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error)
 	// UpdatePrivate 校验 id 后更新私有状态。
 	UpdatePrivate(ctx context.Context, namespaceID int, private bool) (*Namespace, error)
 	// Transfer 校验 id 与 email 后转移所有权。
@@ -540,14 +538,6 @@ func (n *namespaceBiz) FavoriteSort(ctx context.Context, input *FavoriteSortName
 	return n.nsRepo.FavoriteSort(ctx, input.UserEmail, input.FirstID, input.SecondID)
 }
 
-// SyncMembers 校验 namespace id 后同步成员。
-func (n *namespaceBiz) SyncMembers(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error) {
-	if namespaceID <= 0 {
-		return nil, errs.WrapInvalidArgument(errors.New("namespace id 不能小于等于 0"), "sync members")
-	}
-	return n.nsRepo.SyncMembers(ctx, namespaceID, memberEmails)
-}
-
 // UpdatePrivate 校验 namespace id 后更新私有状态。
 func (n *namespaceBiz) UpdatePrivate(ctx context.Context, namespaceID int, private bool) (*Namespace, error) {
 	if namespaceID <= 0 {
@@ -614,8 +604,6 @@ type NamespaceRepo interface {
 	Favorite(ctx context.Context, input *FavoriteNamespaceInput) error
 	// FavoriteSort 把 firstID 关注空间移动到 secondID 位置。
 	FavoriteSort(ctx context.Context, email string, firstID, secondID int) error
-	// SyncMembers 同步命名空间成员列表。
-	SyncMembers(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error)
 	// UpdatePrivate 更新命名空间私有状态。
 	UpdatePrivate(ctx context.Context, namespaceID int, private bool) (*Namespace, error)
 	// Transfer 转移命名空间所有权。

@@ -34,7 +34,6 @@ type fakeNamespaceRepoForNSBiz struct {
 	listAdminDeletedPage func(ctx context.Context, query *NamespaceDeletedListPageQuery) (*NamespaceDeletedListPageResult, error)
 	update               func(ctx context.Context, input *UpdateNamespaceInput) (*Namespace, error)
 	show                 func(ctx context.Context, id int) (*Namespace, error)
-	syncMembers          func(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error)
 	updatePrivate        func(ctx context.Context, namespaceID int, private bool) (*Namespace, error)
 	transfer             func(ctx context.Context, id int, email string) (*Namespace, error)
 	updateConfig         func(ctx context.Context, input *UpdateConfigInput) (*Namespace, error)
@@ -88,9 +87,6 @@ func (f *fakeNamespaceRepoForNSBiz) Update(ctx context.Context, input *UpdateNam
 }
 func (f *fakeNamespaceRepoForNSBiz) Show(ctx context.Context, id int) (*Namespace, error) {
 	return f.show(ctx, id)
-}
-func (f *fakeNamespaceRepoForNSBiz) SyncMembers(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error) {
-	return f.syncMembers(ctx, namespaceID, memberEmails)
 }
 func (f *fakeNamespaceRepoForNSBiz) UpdatePrivate(ctx context.Context, namespaceID int, private bool) (*Namespace, error) {
 	return f.updatePrivate(ctx, namespaceID, private)
@@ -732,30 +728,6 @@ func TestNamespaceBiz_FavoriteSort_Valid(t *testing.T) {
 	assert.Equal(t, "a@b.c", gotEmail)
 	assert.Equal(t, 3, gotFirst)
 	assert.Equal(t, 1, gotSecond)
-}
-
-func TestNamespaceBiz_SyncMembers_InvalidNamespaceID(t *testing.T) {
-	n := nsFacadeForTest(&fakeNamespaceRepoForNSBiz{})
-	got, err := n.SyncMembers(context.TODO(), 0, nil)
-	assert.Nil(t, got)
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.Equal(t, "namespace id 不能小于等于 0", status.Convert(err).Message())
-}
-
-func TestNamespaceBiz_SyncMembers_Valid(t *testing.T) {
-	var gotID int
-	var gotEmails []string
-	ns := &fakeNamespaceRepoForNSBiz{syncMembers: func(ctx context.Context, namespaceID int, memberEmails []string) (*Namespace, error) {
-		gotID = namespaceID
-		gotEmails = memberEmails
-		return &Namespace{ID: namespaceID}, nil
-	}}
-	n := nsFacadeForTest(ns)
-	got, err := n.SyncMembers(context.TODO(), 1, []string{"a@b.c"})
-	assert.NoError(t, err)
-	assert.Equal(t, 1, got.ID)
-	assert.Equal(t, 1, gotID)
-	assert.Equal(t, []string{"a@b.c"}, gotEmails)
 }
 
 func TestNamespaceBiz_UpdatePrivate_InvalidNamespaceID(t *testing.T) {

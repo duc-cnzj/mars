@@ -910,102 +910,6 @@ func (x *UpdatePrivateResponse) GetItem() *types.NamespaceModel {
 	return nil
 }
 
-type SyncMembersRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            int32                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Emails        []string               `protobuf:"bytes,2,rep,name=emails,proto3" json:"emails,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SyncMembersRequest) Reset() {
-	*x = SyncMembersRequest{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[18]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SyncMembersRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SyncMembersRequest) ProtoMessage() {}
-
-func (x *SyncMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[18]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SyncMembersRequest.ProtoReflect.Descriptor instead.
-func (*SyncMembersRequest) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{18}
-}
-
-func (x *SyncMembersRequest) GetId() int32 {
-	if x != nil {
-		return x.Id
-	}
-	return 0
-}
-
-func (x *SyncMembersRequest) GetEmails() []string {
-	if x != nil {
-		return x.Emails
-	}
-	return nil
-}
-
-type SyncMembersResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Item          *types.NamespaceModel  `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SyncMembersResponse) Reset() {
-	*x = SyncMembersResponse{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[19]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SyncMembersResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SyncMembersResponse) ProtoMessage() {}
-
-func (x *SyncMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[19]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SyncMembersResponse.ProtoReflect.Descriptor instead.
-func (*SyncMembersResponse) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{19}
-}
-
-func (x *SyncMembersResponse) GetItem() *types.NamespaceModel {
-	if x != nil {
-		return x.Item
-	}
-	return nil
-}
-
 // UpdateConfigRequest 一次性原子更新命名空间配置（描述/私有/成员/转让管理员）。
 // 各字段 optional：不传（或为空）则不更新对应项；传入则生效。仅空间管理员/超级管理员可调用。
 type UpdateConfigRequest struct {
@@ -1025,7 +929,7 @@ type UpdateConfigRequest struct {
 
 func (x *UpdateConfigRequest) Reset() {
 	*x = UpdateConfigRequest{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[20]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1037,7 +941,7 @@ func (x *UpdateConfigRequest) String() string {
 func (*UpdateConfigRequest) ProtoMessage() {}
 
 func (x *UpdateConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[20]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1050,7 +954,7 @@ func (x *UpdateConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateConfigRequest.ProtoReflect.Descriptor instead.
 func (*UpdateConfigRequest) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{20}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *UpdateConfigRequest) GetId() int32 {
@@ -1097,7 +1001,7 @@ type UpdateConfigResponse struct {
 
 func (x *UpdateConfigResponse) Reset() {
 	*x = UpdateConfigResponse{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[21]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1109,7 +1013,7 @@ func (x *UpdateConfigResponse) String() string {
 func (*UpdateConfigResponse) ProtoMessage() {}
 
 func (x *UpdateConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[21]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1122,7 +1026,7 @@ func (x *UpdateConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateConfigResponse.ProtoReflect.Descriptor instead.
 func (*UpdateConfigResponse) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{21}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *UpdateConfigResponse) GetItem() *types.NamespaceModel {
@@ -1149,7 +1053,7 @@ type AdminListRequest struct {
 
 func (x *AdminListRequest) Reset() {
 	*x = AdminListRequest{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[22]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1161,7 +1065,7 @@ func (x *AdminListRequest) String() string {
 func (*AdminListRequest) ProtoMessage() {}
 
 func (x *AdminListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[22]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1174,7 +1078,7 @@ func (x *AdminListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminListRequest.ProtoReflect.Descriptor instead.
 func (*AdminListRequest) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{22}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AdminListRequest) GetPage() int32 {
@@ -1226,7 +1130,7 @@ type AdminItem struct {
 
 func (x *AdminItem) Reset() {
 	*x = AdminItem{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[23]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1142,7 @@ func (x *AdminItem) String() string {
 func (*AdminItem) ProtoMessage() {}
 
 func (x *AdminItem) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[23]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1155,7 @@ func (x *AdminItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminItem.ProtoReflect.Descriptor instead.
 func (*AdminItem) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{23}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AdminItem) GetNs() *types.NamespaceModel {
@@ -1288,7 +1192,7 @@ type LivenessStats struct {
 
 func (x *LivenessStats) Reset() {
 	*x = LivenessStats{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[24]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1300,7 +1204,7 @@ func (x *LivenessStats) String() string {
 func (*LivenessStats) ProtoMessage() {}
 
 func (x *LivenessStats) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[24]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1313,7 +1217,7 @@ func (x *LivenessStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LivenessStats.ProtoReflect.Descriptor instead.
 func (*LivenessStats) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{24}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LivenessStats) GetTotal() int32 {
@@ -1358,7 +1262,7 @@ type AdminListResponse struct {
 
 func (x *AdminListResponse) Reset() {
 	*x = AdminListResponse{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[25]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1370,7 +1274,7 @@ func (x *AdminListResponse) String() string {
 func (*AdminListResponse) ProtoMessage() {}
 
 func (x *AdminListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[25]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1383,7 +1287,7 @@ func (x *AdminListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminListResponse.ProtoReflect.Descriptor instead.
 func (*AdminListResponse) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{25}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AdminListResponse) GetPage() int32 {
@@ -1435,7 +1339,7 @@ type AdminDeletedListRequest struct {
 
 func (x *AdminDeletedListRequest) Reset() {
 	*x = AdminDeletedListRequest{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[26]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1447,7 +1351,7 @@ func (x *AdminDeletedListRequest) String() string {
 func (*AdminDeletedListRequest) ProtoMessage() {}
 
 func (x *AdminDeletedListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[26]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1460,7 +1364,7 @@ func (x *AdminDeletedListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminDeletedListRequest.ProtoReflect.Descriptor instead.
 func (*AdminDeletedListRequest) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{26}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AdminDeletedListRequest) GetPage() int32 {
@@ -1500,7 +1404,7 @@ type AdminDeletedListResponse struct {
 
 func (x *AdminDeletedListResponse) Reset() {
 	*x = AdminDeletedListResponse{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[27]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1512,7 +1416,7 @@ func (x *AdminDeletedListResponse) String() string {
 func (*AdminDeletedListResponse) ProtoMessage() {}
 
 func (x *AdminDeletedListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[27]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1525,7 +1429,7 @@ func (x *AdminDeletedListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminDeletedListResponse.ProtoReflect.Descriptor instead.
 func (*AdminDeletedListResponse) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{27}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AdminDeletedListResponse) GetPage() int32 {
@@ -1567,7 +1471,7 @@ type TransferRequest struct {
 
 func (x *TransferRequest) Reset() {
 	*x = TransferRequest{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[28]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1579,7 +1483,7 @@ func (x *TransferRequest) String() string {
 func (*TransferRequest) ProtoMessage() {}
 
 func (x *TransferRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[28]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1592,7 +1496,7 @@ func (x *TransferRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferRequest.ProtoReflect.Descriptor instead.
 func (*TransferRequest) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{28}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TransferRequest) GetId() int32 {
@@ -1618,7 +1522,7 @@ type TransferResponse struct {
 
 func (x *TransferResponse) Reset() {
 	*x = TransferResponse{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[29]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1630,7 +1534,7 @@ func (x *TransferResponse) String() string {
 func (*TransferResponse) ProtoMessage() {}
 
 func (x *TransferResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[29]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1643,7 +1547,7 @@ func (x *TransferResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferResponse.ProtoReflect.Descriptor instead.
 func (*TransferResponse) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{29}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *TransferResponse) GetItem() *types.NamespaceModel {
@@ -1667,7 +1571,7 @@ type FavoriteSortRequest struct {
 
 func (x *FavoriteSortRequest) Reset() {
 	*x = FavoriteSortRequest{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[30]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1679,7 +1583,7 @@ func (x *FavoriteSortRequest) String() string {
 func (*FavoriteSortRequest) ProtoMessage() {}
 
 func (x *FavoriteSortRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[30]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1692,7 +1596,7 @@ func (x *FavoriteSortRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FavoriteSortRequest.ProtoReflect.Descriptor instead.
 func (*FavoriteSortRequest) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{30}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *FavoriteSortRequest) GetFirstId() int32 {
@@ -1717,7 +1621,7 @@ type FavoriteSortResponse struct {
 
 func (x *FavoriteSortResponse) Reset() {
 	*x = FavoriteSortResponse{}
-	mi := &file_proto_namespace_namespace_proto_msgTypes[31]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1729,7 +1633,7 @@ func (x *FavoriteSortResponse) String() string {
 func (*FavoriteSortResponse) ProtoMessage() {}
 
 func (x *FavoriteSortResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_namespace_namespace_proto_msgTypes[31]
+	mi := &file_proto_namespace_namespace_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1742,7 +1646,7 @@ func (x *FavoriteSortResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FavoriteSortResponse.ProtoReflect.Descriptor instead.
 func (*FavoriteSortResponse) Descriptor() ([]byte, []int) {
-	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{31}
+	return file_proto_namespace_namespace_proto_rawDescGZIP(), []int{29}
 }
 
 var File_proto_namespace_namespace_proto protoreflect.FileDescriptor
@@ -1800,11 +1704,6 @@ const file_proto_namespace_namespace_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\x05B\v\xe2A\x01\x02\xfaB\x04\x1a\x02 \x00R\x02id\x12\x18\n" +
 	"\aprivate\x18\x02 \x01(\bR\aprivate\"B\n" +
 	"\x15UpdatePrivateResponse\x12)\n" +
-	"\x04item\x18\x01 \x01(\v2\x15.types.NamespaceModelR\x04item\"W\n" +
-	"\x12SyncMembersRequest\x12\x1b\n" +
-	"\x02id\x18\x01 \x01(\x05B\v\xe2A\x01\x02\xfaB\x04\x1a\x02 \x00R\x02id\x12$\n" +
-	"\x06emails\x18\x02 \x03(\tB\f\xfaB\t\x92\x01\x06\"\x04r\x02`\x01R\x06emails\"@\n" +
-	"\x13SyncMembersResponse\x12)\n" +
 	"\x04item\x18\x01 \x01(\v2\x15.types.NamespaceModelR\x04item\"\xd9\x01\n" +
 	"\x13UpdateConfigRequest\x12\x1b\n" +
 	"\x02id\x18\x01 \x01(\x05B\v\xe2A\x01\x02\xfaB\x04\x1a\x02 \x00R\x02id\x12\x17\n" +
@@ -1862,11 +1761,10 @@ const file_proto_namespace_namespace_proto_rawDesc = "" +
 	"\x13FavoriteSortRequest\x12&\n" +
 	"\bfirst_id\x18\x01 \x01(\x05B\v\xe2A\x01\x02\xfaB\x04\x1a\x02 \x00R\afirstId\x12(\n" +
 	"\tsecond_id\x18\x02 \x01(\x05B\v\xe2A\x01\x02\xfaB\x04\x1a\x02 \x00R\bsecondId\"\x16\n" +
-	"\x14FavoriteSortResponse2\x91\x11\n" +
+	"\x14FavoriteSortResponse2\xff\x0f\n" +
 	"\tNamespace\x12m\n" +
 	"\x04List\x12\x16.namespace.ListRequest\x1a\x17.namespace.ListResponse\"4\xbaG\x1a\x12\x18分页获取名称空间\x82\xd3\xe4\x93\x02\x11\x12\x0f/api/namespaces\x12\x9d\x01\n" +
-	"\rUpdatePrivate\x12\x1f.namespace.UpdatePrivateRequest\x1a .namespace.UpdatePrivateResponse\"I\xbaG\x1d\x12\x1b修改空间的访问权限\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/api/namespaces/update_private\x12\x8f\x01\n" +
-	"\vSyncMembers\x12\x1d.namespace.SyncMembersRequest\x1a\x1e.namespace.SyncMembersResponse\"A\xbaG\x17\x12\x15修改空间的成员\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/api/namespaces/sync_members\x12\xc0\x01\n" +
+	"\rUpdatePrivate\x12\x1f.namespace.UpdatePrivateRequest\x1a .namespace.UpdatePrivateResponse\"I\xbaG\x1d\x12\x1b修改空间的访问权限\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/api/namespaces/update_private\x12\xc0\x01\n" +
 	"\fUpdateConfig\x12\x1e.namespace.UpdateConfigRequest\x1a\x1f.namespace.UpdateConfigResponse\"o\xbaGD\x12B批量更新空间配置（描述/私有/成员/转让管理员）\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/api/namespaces/update_config\x12p\n" +
 	"\x06Create\x12\x18.namespace.CreateRequest\x1a\x19.namespace.CreateResponse\"1\xbaG\x14\x12\x12创建名称空间\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/api/namespaces\x12r\n" +
 	"\x04Show\x12\x16.namespace.ShowRequest\x1a\x17.namespace.ShowResponse\"9\xbaG\x1a\x12\x18查看名称空间详情\x82\xd3\xe4\x93\x02\x16\x12\x14/api/namespaces/{id}\x12\x93\x01\n" +
@@ -1893,7 +1791,7 @@ func file_proto_namespace_namespace_proto_rawDescGZIP() []byte {
 	return file_proto_namespace_namespace_proto_rawDescData
 }
 
-var file_proto_namespace_namespace_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_proto_namespace_namespace_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_proto_namespace_namespace_proto_goTypes = []any{
 	(*CreateRequest)(nil),            // 0: namespace.CreateRequest
 	(*CreateResponse)(nil),           // 1: namespace.CreateResponse
@@ -1913,71 +1811,66 @@ var file_proto_namespace_namespace_proto_goTypes = []any{
 	(*ListResponse)(nil),             // 15: namespace.ListResponse
 	(*UpdatePrivateRequest)(nil),     // 16: namespace.UpdatePrivateRequest
 	(*UpdatePrivateResponse)(nil),    // 17: namespace.UpdatePrivateResponse
-	(*SyncMembersRequest)(nil),       // 18: namespace.SyncMembersRequest
-	(*SyncMembersResponse)(nil),      // 19: namespace.SyncMembersResponse
-	(*UpdateConfigRequest)(nil),      // 20: namespace.UpdateConfigRequest
-	(*UpdateConfigResponse)(nil),     // 21: namespace.UpdateConfigResponse
-	(*AdminListRequest)(nil),         // 22: namespace.AdminListRequest
-	(*AdminItem)(nil),                // 23: namespace.AdminItem
-	(*LivenessStats)(nil),            // 24: namespace.LivenessStats
-	(*AdminListResponse)(nil),        // 25: namespace.AdminListResponse
-	(*AdminDeletedListRequest)(nil),  // 26: namespace.AdminDeletedListRequest
-	(*AdminDeletedListResponse)(nil), // 27: namespace.AdminDeletedListResponse
-	(*TransferRequest)(nil),          // 28: namespace.TransferRequest
-	(*TransferResponse)(nil),         // 29: namespace.TransferResponse
-	(*FavoriteSortRequest)(nil),      // 30: namespace.FavoriteSortRequest
-	(*FavoriteSortResponse)(nil),     // 31: namespace.FavoriteSortResponse
-	(*types.NamespaceModel)(nil),     // 32: types.NamespaceModel
+	(*UpdateConfigRequest)(nil),      // 18: namespace.UpdateConfigRequest
+	(*UpdateConfigResponse)(nil),     // 19: namespace.UpdateConfigResponse
+	(*AdminListRequest)(nil),         // 20: namespace.AdminListRequest
+	(*AdminItem)(nil),                // 21: namespace.AdminItem
+	(*LivenessStats)(nil),            // 22: namespace.LivenessStats
+	(*AdminListResponse)(nil),        // 23: namespace.AdminListResponse
+	(*AdminDeletedListRequest)(nil),  // 24: namespace.AdminDeletedListRequest
+	(*AdminDeletedListResponse)(nil), // 25: namespace.AdminDeletedListResponse
+	(*TransferRequest)(nil),          // 26: namespace.TransferRequest
+	(*TransferResponse)(nil),         // 27: namespace.TransferResponse
+	(*FavoriteSortRequest)(nil),      // 28: namespace.FavoriteSortRequest
+	(*FavoriteSortResponse)(nil),     // 29: namespace.FavoriteSortResponse
+	(*types.NamespaceModel)(nil),     // 30: types.NamespaceModel
 }
 var file_proto_namespace_namespace_proto_depIdxs = []int32{
-	32, // 0: namespace.CreateResponse.item:type_name -> types.NamespaceModel
-	32, // 1: namespace.ShowResponse.item:type_name -> types.NamespaceModel
-	32, // 2: namespace.RestoreResponse.item:type_name -> types.NamespaceModel
-	32, // 3: namespace.UpdateDescResponse.item:type_name -> types.NamespaceModel
-	32, // 4: namespace.ListResponse.items:type_name -> types.NamespaceModel
-	32, // 5: namespace.UpdatePrivateResponse.item:type_name -> types.NamespaceModel
-	32, // 6: namespace.SyncMembersResponse.item:type_name -> types.NamespaceModel
-	32, // 7: namespace.UpdateConfigResponse.item:type_name -> types.NamespaceModel
-	32, // 8: namespace.AdminItem.ns:type_name -> types.NamespaceModel
-	23, // 9: namespace.AdminListResponse.items:type_name -> namespace.AdminItem
-	24, // 10: namespace.AdminListResponse.stats:type_name -> namespace.LivenessStats
-	32, // 11: namespace.AdminDeletedListResponse.items:type_name -> types.NamespaceModel
-	32, // 12: namespace.TransferResponse.item:type_name -> types.NamespaceModel
-	14, // 13: namespace.Namespace.List:input_type -> namespace.ListRequest
-	16, // 14: namespace.Namespace.UpdatePrivate:input_type -> namespace.UpdatePrivateRequest
-	18, // 15: namespace.Namespace.SyncMembers:input_type -> namespace.SyncMembersRequest
-	20, // 16: namespace.Namespace.UpdateConfig:input_type -> namespace.UpdateConfigRequest
-	0,  // 17: namespace.Namespace.Create:input_type -> namespace.CreateRequest
-	2,  // 18: namespace.Namespace.Show:input_type -> namespace.ShowRequest
-	12, // 19: namespace.Namespace.UpdateDesc:input_type -> namespace.UpdateDescRequest
-	6,  // 20: namespace.Namespace.Delete:input_type -> namespace.DeleteRequest
-	8,  // 21: namespace.Namespace.Restore:input_type -> namespace.RestoreRequest
-	4,  // 22: namespace.Namespace.IsExists:input_type -> namespace.IsExistsRequest
-	10, // 23: namespace.Namespace.Favorite:input_type -> namespace.FavoriteRequest
-	30, // 24: namespace.Namespace.FavoriteSort:input_type -> namespace.FavoriteSortRequest
-	28, // 25: namespace.Namespace.Transfer:input_type -> namespace.TransferRequest
-	22, // 26: namespace.Namespace.AdminList:input_type -> namespace.AdminListRequest
-	26, // 27: namespace.Namespace.AdminDeletedList:input_type -> namespace.AdminDeletedListRequest
-	15, // 28: namespace.Namespace.List:output_type -> namespace.ListResponse
-	17, // 29: namespace.Namespace.UpdatePrivate:output_type -> namespace.UpdatePrivateResponse
-	19, // 30: namespace.Namespace.SyncMembers:output_type -> namespace.SyncMembersResponse
-	21, // 31: namespace.Namespace.UpdateConfig:output_type -> namespace.UpdateConfigResponse
-	1,  // 32: namespace.Namespace.Create:output_type -> namespace.CreateResponse
-	3,  // 33: namespace.Namespace.Show:output_type -> namespace.ShowResponse
-	13, // 34: namespace.Namespace.UpdateDesc:output_type -> namespace.UpdateDescResponse
-	7,  // 35: namespace.Namespace.Delete:output_type -> namespace.DeleteResponse
-	9,  // 36: namespace.Namespace.Restore:output_type -> namespace.RestoreResponse
-	5,  // 37: namespace.Namespace.IsExists:output_type -> namespace.IsExistsResponse
-	11, // 38: namespace.Namespace.Favorite:output_type -> namespace.FavoriteResponse
-	31, // 39: namespace.Namespace.FavoriteSort:output_type -> namespace.FavoriteSortResponse
-	29, // 40: namespace.Namespace.Transfer:output_type -> namespace.TransferResponse
-	25, // 41: namespace.Namespace.AdminList:output_type -> namespace.AdminListResponse
-	27, // 42: namespace.Namespace.AdminDeletedList:output_type -> namespace.AdminDeletedListResponse
-	28, // [28:43] is the sub-list for method output_type
-	13, // [13:28] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	30, // 0: namespace.CreateResponse.item:type_name -> types.NamespaceModel
+	30, // 1: namespace.ShowResponse.item:type_name -> types.NamespaceModel
+	30, // 2: namespace.RestoreResponse.item:type_name -> types.NamespaceModel
+	30, // 3: namespace.UpdateDescResponse.item:type_name -> types.NamespaceModel
+	30, // 4: namespace.ListResponse.items:type_name -> types.NamespaceModel
+	30, // 5: namespace.UpdatePrivateResponse.item:type_name -> types.NamespaceModel
+	30, // 6: namespace.UpdateConfigResponse.item:type_name -> types.NamespaceModel
+	30, // 7: namespace.AdminItem.ns:type_name -> types.NamespaceModel
+	21, // 8: namespace.AdminListResponse.items:type_name -> namespace.AdminItem
+	22, // 9: namespace.AdminListResponse.stats:type_name -> namespace.LivenessStats
+	30, // 10: namespace.AdminDeletedListResponse.items:type_name -> types.NamespaceModel
+	30, // 11: namespace.TransferResponse.item:type_name -> types.NamespaceModel
+	14, // 12: namespace.Namespace.List:input_type -> namespace.ListRequest
+	16, // 13: namespace.Namespace.UpdatePrivate:input_type -> namespace.UpdatePrivateRequest
+	18, // 14: namespace.Namespace.UpdateConfig:input_type -> namespace.UpdateConfigRequest
+	0,  // 15: namespace.Namespace.Create:input_type -> namespace.CreateRequest
+	2,  // 16: namespace.Namespace.Show:input_type -> namespace.ShowRequest
+	12, // 17: namespace.Namespace.UpdateDesc:input_type -> namespace.UpdateDescRequest
+	6,  // 18: namespace.Namespace.Delete:input_type -> namespace.DeleteRequest
+	8,  // 19: namespace.Namespace.Restore:input_type -> namespace.RestoreRequest
+	4,  // 20: namespace.Namespace.IsExists:input_type -> namespace.IsExistsRequest
+	10, // 21: namespace.Namespace.Favorite:input_type -> namespace.FavoriteRequest
+	28, // 22: namespace.Namespace.FavoriteSort:input_type -> namespace.FavoriteSortRequest
+	26, // 23: namespace.Namespace.Transfer:input_type -> namespace.TransferRequest
+	20, // 24: namespace.Namespace.AdminList:input_type -> namespace.AdminListRequest
+	24, // 25: namespace.Namespace.AdminDeletedList:input_type -> namespace.AdminDeletedListRequest
+	15, // 26: namespace.Namespace.List:output_type -> namespace.ListResponse
+	17, // 27: namespace.Namespace.UpdatePrivate:output_type -> namespace.UpdatePrivateResponse
+	19, // 28: namespace.Namespace.UpdateConfig:output_type -> namespace.UpdateConfigResponse
+	1,  // 29: namespace.Namespace.Create:output_type -> namespace.CreateResponse
+	3,  // 30: namespace.Namespace.Show:output_type -> namespace.ShowResponse
+	13, // 31: namespace.Namespace.UpdateDesc:output_type -> namespace.UpdateDescResponse
+	7,  // 32: namespace.Namespace.Delete:output_type -> namespace.DeleteResponse
+	9,  // 33: namespace.Namespace.Restore:output_type -> namespace.RestoreResponse
+	5,  // 34: namespace.Namespace.IsExists:output_type -> namespace.IsExistsResponse
+	11, // 35: namespace.Namespace.Favorite:output_type -> namespace.FavoriteResponse
+	29, // 36: namespace.Namespace.FavoriteSort:output_type -> namespace.FavoriteSortResponse
+	27, // 37: namespace.Namespace.Transfer:output_type -> namespace.TransferResponse
+	23, // 38: namespace.Namespace.AdminList:output_type -> namespace.AdminListResponse
+	25, // 39: namespace.Namespace.AdminDeletedList:output_type -> namespace.AdminDeletedListResponse
+	26, // [26:40] is the sub-list for method output_type
+	12, // [12:26] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_proto_namespace_namespace_proto_init() }
@@ -1986,16 +1879,16 @@ func file_proto_namespace_namespace_proto_init() {
 		return
 	}
 	file_proto_namespace_namespace_proto_msgTypes[14].OneofWrappers = []any{}
+	file_proto_namespace_namespace_proto_msgTypes[18].OneofWrappers = []any{}
 	file_proto_namespace_namespace_proto_msgTypes[20].OneofWrappers = []any{}
-	file_proto_namespace_namespace_proto_msgTypes[22].OneofWrappers = []any{}
-	file_proto_namespace_namespace_proto_msgTypes[26].OneofWrappers = []any{}
+	file_proto_namespace_namespace_proto_msgTypes[24].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_namespace_namespace_proto_rawDesc), len(file_proto_namespace_namespace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   32,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

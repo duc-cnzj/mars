@@ -76,7 +76,6 @@ func (n *namespaceSvc) Authorize(ctx context.Context, fullMethodName string) (co
 	return n.accessBiz.RequireAdmin(ctx, fullMethodName,
 		namespace.Namespace_List_FullMethodName,
 		namespace.Namespace_UpdatePrivate_FullMethodName,
-		namespace.Namespace_SyncMembers_FullMethodName,
 		namespace.Namespace_UpdateConfig_FullMethodName,
 		namespace.Namespace_Create_FullMethodName,
 		namespace.Namespace_Show_FullMethodName,
@@ -90,7 +89,7 @@ func (n *namespaceSvc) Authorize(ctx context.Context, fullMethodName string) (co
 }
 
 // showNsAndCheckOwner 加载命名空间并校验当前用户为 owner：Transfer/Delete/
-// UpdatePrivate/SyncMembers 四个 owner 变更入口的公共前置，加载失败或非 owner
+// UpdatePrivate/UpdateConfig 四个 owner 变更入口的公共前置，加载失败或非 owner
 // 直接返回错误，消除四处重复的"Show + Owner 校验"样板。
 func (n *namespaceSvc) showNsAndCheckOwner(ctx context.Context, id int) (*biz.Namespace, error) {
 	show, err := n.nsBiz.Show(ctx, id)
@@ -462,35 +461,6 @@ func (n *namespaceSvc) UpdatePrivate(ctx context.Context, req *namespace.UpdateP
 		req,
 	)
 	return &namespace.UpdatePrivateResponse{Item: transformer.FromNamespace(private)}, nil
-}
-
-// SyncMembers 同步命名空间成员（按邮箱去重），仅 owner 可操作。
-func (n *namespaceSvc) SyncMembers(ctx context.Context, req *namespace.SyncMembersRequest) (*namespace.SyncMembersResponse, error) {
-	user := biz.MustGetUser(ctx)
-	show, err := n.showNsAndCheckOwner(ctx, int(req.Id))
-	if err != nil {
-		return nil, err
-	}
-
-	ns, err := n.nsBiz.SyncMembers(ctx, int(req.Id), lo.Uniq(req.Emails))
-	if err != nil {
-		return nil, logError(ctx, n.logger, err)
-	}
-
-	n.eventBiz.AuditLogWithChange(
-		types.EventActionType_Update,
-		user.Name,
-		user.Email,
-		fmt.Sprintf("[同步空间成员] id: %v name: %v", show.ID, show.Name),
-		biz.AnyYamlPrettier{
-			"members": show.Members,
-		},
-		biz.AnyYamlPrettier{
-			"members": ns.Members,
-		},
-	)
-
-	return &namespace.SyncMembersResponse{Item: transformer.FromNamespace(ns)}, nil
 }
 
 // UpdateConfig 一次性原子更新命名空间配置（描述/私有/成员/转让管理员），

@@ -100,39 +100,6 @@ func (repo *namespaceRepo) Transfer(ctx context.Context, id int, email string) (
 	return toNamespace(ns), nil
 }
 
-// SyncMembers 以 memberEmails 为最终名单同步 namespace 成员：事务内差量新增缺失成员、
-// 删除已不在名单内的成员，随后返回最新 namespace。
-func (repo *namespaceRepo) SyncMembers(ctx context.Context, namespaceID int, memberEmails []string) (out *biz.Namespace, err error) {
-	ctx, span := tracer.Start(ctx, "namespaceRepo/SyncMembers")
-	defer func() { endSpan(span, err) }()
-	if err := repo.data.WithTx(ctx, func(tx *ent.Tx) error {
-		get, err := tx.Namespace.Query().WithMembers().Where(namespace.ID(namespaceID)).First(ctx)
-		if err != nil {
-			return err
-		}
-		del, add := lo.Difference(slice.Map(get.Edges.Members, func(v *ent.Member) string { return v.Email }), memberEmails)
-		if len(add) > 0 {
-			creates := make([]*ent.MemberCreate, 0, len(add))
-			for _, addEmail := range add {
-				creates = append(creates, tx.Member.Create().SetEmail(addEmail).SetNamespaceID(namespaceID))
-			}
-			if _, err := tx.Member.CreateBulk(creates...).Save(ctx); err != nil {
-				return err
-			}
-		}
-		// 按本 namespace 限定删除，避免误删其他 namespace 的同名成员行。
-		if len(del) > 0 {
-			if _, err := tx.Member.Delete().Where(member.NamespaceID(namespaceID), member.EmailIn(del...)).Exec(ctx); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, errs.Wrap(err, "sync members")
-	}
-	return repo.Show(ctx, namespaceID)
-}
-
 // UpdatePrivate 切换 namespace 私有状态；转为公开（private=false）时清空全部成员。
 func (repo *namespaceRepo) UpdatePrivate(ctx context.Context, namespaceID int, private bool) (out *biz.Namespace, err error) {
 	ctx, span := tracer.Start(ctx, "namespaceRepo/UpdatePrivate")
@@ -163,7 +130,7 @@ func (repo *namespaceRepo) UpdatePrivate(ctx context.Context, namespaceID int, p
 }
 
 // UpdateConfig 单事务原子更新 namespace 配置（描述/私有/成员/转让管理员）：
-// 合并 UpdatePrivate/SyncMembers/Transfer/UpdateDesc 的既有业务规则。顺序为先写
+// 合并 UpdatePrivate/Transfer/UpdateDesc 的既有业务规则。顺序为先写
 // namespace 字段（描述/私有/转让），再以 final 名单差量同步成员——私有转公开时先
 // 清空成员，随后若给定新名单则按名单重建。Emails 非 nil（含空）表示成员需全量同步。
 func (repo *namespaceRepo) UpdateConfig(ctx context.Context, input *biz.UpdateConfigInput) (out *biz.Namespace, err error) {
@@ -193,7 +160,7 @@ func (repo *namespaceRepo) UpdateConfig(ctx context.Context, input *biz.UpdateCo
 		if _, err = up.Save(ctx); err != nil {
 			return err
 		}
-		// 成员差量同步（对齐 SyncMembers：Emails 非 nil 即全量同步，含清空）。
+		// 成员差量同步（Emails 非 nil 即全量同步，含清空）。
 		if input.Emails != nil {
 			current, err := tx.Member.Query().Where(member.NamespaceID(input.ID)).Select(member.FieldEmail).Strings(ctx)
 			if err != nil {
